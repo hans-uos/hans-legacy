@@ -37,14 +37,6 @@ for name in FAKE_MODULES:
     for i in range(1, len(parts) + 1):  # also "yolov5", "yolov5.utils"
         sys.modules.setdefault(".".join(parts[:i]), MagicMock())
 
-# Three things the code needs to be real, not mocks:
-# bracelet.py subclasses it
-sys.modules["pybelt.belt_controller"].BeltControllerDelegate = type("BeltControllerDelegate", (), {})
-# used as @smart_inference_mode(): must return the method unchanged
-sys.modules["yolov5.utils.torch_utils"].smart_inference_mode = lambda *a, **k: (lambda func: func)
-# QUIRK: controller.py re-imports cv2 from here
-sys.modules["yolov5.utils.general"].cv2 = cv2
-
 
 @pytest.fixture(autouse=True)
 def cv2_gui(monkeypatch):
