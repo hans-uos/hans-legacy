@@ -131,15 +131,15 @@ def navigate(controller, belt, detections, depth_img, metric=False):
 
 
 def vibration_intensities_sent(belt):
-    """The (right, left, top, bottom) intensities of the last guidance frame."""
+    """The (right, left, top, bottom) intensities of the only guidance frame."""
     right, left, top, bottom = belt.calls_to("send_vibration_command")
     return right["intensity"], left["intensity"], top["intensity"], bottom["intensity"]
 
 
-def detour_point_for(hand, target, depth_map, metric):
+def detour_point_for(hand, target_box, depth_map, metric):
     """The detour point C12 computes for this scene, as navigate_hand does."""
-    obstacles_mask = obstacle_avoidance.map_obstacles(hand, target, depth_map, metric)
-    detour_point, _ = obstacle_avoidance.find_obstacle_target_point(hand, target, obstacles_mask)
+    obstacles_mask = obstacle_avoidance.map_obstacles(hand, target_box, depth_map, metric)
+    detour_point, _ = obstacle_avoidance.find_obstacle_target_point(hand, target_box, obstacles_mask)
     return detour_point
 
 
