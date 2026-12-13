@@ -1,0 +1,3 @@
+# CPU-only torch, same version as requirements.txt. Own file: --index-url applies to the whole file.
+--index-url https://download.pytorch.org/whl/cpu
+torch==2.2.0

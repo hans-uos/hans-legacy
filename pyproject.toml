@@ -1,0 +1,10 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["aibox"]
+
+[tool.coverage.run]
+source = ["aibox"]
+omit = ["aibox/*/*"]  # vendored model code and old code in subfolders
+
+[tool.coverage.report]
+show_missing = true
