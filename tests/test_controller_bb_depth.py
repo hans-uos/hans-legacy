@@ -1,7 +1,8 @@
 """Characterization tests for C8, BB depth assignment.
 
 `controller.bbs_to_depth` (pure) and `TaskController.get_depth`.
-A box is `[xc, yc, w, h, track_id, cls, conf, depth]`; depth `-1` means "not set".
+A box is `[x_center, y_center, width, height, track_id, cls, conf, depth]`;
+depth `-1` means "not set yet".
 """
 
 import numpy as np
@@ -9,20 +10,45 @@ import pytest
 
 from controller import TaskController, bbs_to_depth
 
-H, W = 50, 100
+IMAGE_HEIGHT = 50
+IMAGE_WIDTH = 100
+BLANK_IMAGE = np.zeros((IMAGE_HEIGHT, IMAGE_WIDTH, 3), dtype=np.uint8)
+
+DEPTH = 7  # index of the depth field in a box
+NOT_SET = -1.0
+UNTRACKED = -1
+
+NO_PREVIOUS_BOXES = np.empty((0, 8))
+FRAME_BETWEEN_RECOMPUTES = 3  # not a multiple of the default frame_factor 10
 
 
-def bb(xc, yc, w, h, track_id=-1, cls=0, conf=0.9, depth=-1.0):
-    return np.array([xc, yc, w, h, track_id, cls, conf, depth], dtype=float)
+def box(x_center, y_center, width, height, track_id=UNTRACKED, cls=0, conf=0.9, depth=NOT_SET):
+    return np.array([x_center, y_center, width, height, track_id, cls, conf, depth], dtype=float)
+
+
+def depth_of(a_box):
+    return a_box[DEPTH]
+
+
+def constant_map(value):
+    """Depth map with the same value everywhere."""
+    return np.full((IMAGE_HEIGHT, IMAGE_WIDTH), value, dtype=np.float32)
 
 
 def gradient_x():
-    """Depth equals the column index: the mean over a box is the mean of its columns."""
-    return np.tile(np.arange(W, dtype=float), (H, 1))
+    """Depth map whose value is the column index: a box's mean depth is the mean of its columns."""
+    column_indices = np.arange(IMAGE_WIDTH, dtype=float)
+    return np.tile(column_indices, (IMAGE_HEIGHT, 1))
 
 
-def constant(value):
-    return np.full((H, W), value, dtype=np.float32)
+def gradient_y():
+    """Depth map whose value is the row index: a box's mean depth is the mean of its rows."""
+    row_indices = np.arange(IMAGE_HEIGHT, dtype=float)[:, np.newaxis]
+    return np.tile(row_indices, (1, IMAGE_WIDTH))
+
+
+def mean_of_range(start, stop):
+    return np.mean(np.arange(start, stop))
 
 
 # --- bbs_to_depth ---------------------------------------------------------
@@ -30,260 +56,335 @@ def constant(value):
 
 @pytest.mark.parametrize("value", [0.5, 2.0, 7.25])
 def test_constant_map_gives_that_value_per_box(value):
-    boxes = [bb(10, 10, 6, 6), bb(60, 30, 20, 10)]
+    boxes = [box(10, 10, 6, 6), box(60, 30, 20, 10)]
 
-    out = bbs_to_depth(None, constant(value), boxes)
+    boxes_with_depth = bbs_to_depth(None, constant_map(value), boxes)
 
-    assert [b[7] for b in out] == pytest.approx([value, value])
+    depths = [depth_of(b) for b in boxes_with_depth]
+    assert depths == pytest.approx([value, value])
 
 
 def test_gradient_gives_mean_inside_box():
-    # w=10 at xc=50 covers columns 45..54
-    out = bbs_to_depth(None, gradient_x(), [bb(50, 20, 10, 6)])
+    box_over_columns_45_to_54 = box(50, 20, 10, 6)
 
-    assert out[0][7] == pytest.approx(np.mean(np.arange(45, 55)))
+    boxes_with_depth = bbs_to_depth(None, gradient_x(), [box_over_columns_45_to_54])
+
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(mean_of_range(45, 55))
 
 
 def test_odd_width_drops_last_column():
+    box_five_wide_at_column_10 = box(10, 10, 5, 4)
+
+    boxes_with_depth = bbs_to_depth(None, gradient_x(), [box_five_wide_at_column_10])
+
     # QUIRK: w=5 at xc=10 covers columns 8..11 (4 px, not 5) because x2 = xc + w//2; mean 9.5, not 10; hans-uos/hans-study-project#35
-    out = bbs_to_depth(None, gradient_x(), [bb(10, 10, 5, 4)])
-
-    assert out[0][7] == pytest.approx(9.5)
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(mean_of_range(8, 12))
 
 
-def test_other_fields_kept_and_float_array_returned():
-    box = [10, 10, 4, 4, 3, 41, 0.8, -1]  # plain list in
+def test_returns_float_numpy_arrays():
+    plain_list_box = [10, 10, 4, 4, 3, 41, 0.8, -1]
 
-    out = bbs_to_depth(None, constant(1.0), [box])
+    boxes_with_depth = bbs_to_depth(None, constant_map(1.0), [plain_list_box])
 
-    assert isinstance(out[0], np.ndarray)
-    assert out[0].dtype == float
-    assert list(out[0][:7]) == [10, 10, 4, 4, 3, 41, 0.8]
-    assert box[7] == -1  # input not mutated
+    assert isinstance(boxes_with_depth[0], np.ndarray)
+    assert boxes_with_depth[0].dtype == float
+
+
+def test_fields_other_than_depth_are_kept():
+    plain_list_box = [10, 10, 4, 4, 3, 41, 0.8, -1]
+
+    boxes_with_depth = bbs_to_depth(None, constant_map(1.0), [plain_list_box])
+
+    fields_before_depth = list(boxes_with_depth[0][:DEPTH])
+    assert fields_before_depth == [10, 10, 4, 4, 3, 41, 0.8]
+
+
+def test_input_box_is_not_mutated():
+    plain_list_box = [10, 10, 4, 4, 3, 41, 0.8, -1]
+
+    bbs_to_depth(None, constant_map(1.0), [plain_list_box])
+
+    assert plain_list_box[DEPTH] == NOT_SET
 
 
 def test_existing_depth_is_not_recomputed():
-    out = bbs_to_depth(None, constant(1.0), [bb(10, 10, 4, 4, depth=3.3)])
+    box_with_depth = box(10, 10, 4, 4, depth=3.3)
 
-    assert out[0][7] == pytest.approx(3.3)
+    boxes_with_depth = bbs_to_depth(None, constant_map(1.0), [box_with_depth])
 
-
-def test_no_finite_pixels_gives_minus_one():
-    depth = constant(1.0)
-    depth[0:20, 0:20] = np.nan
-    depth[0:20, 20:40] = np.inf
-
-    out = bbs_to_depth(None, depth, [bb(10, 10, 6, 6), bb(30, 10, 6, 6)])
-
-    assert [b[7] for b in out] == [-1.0, -1.0]
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(3.3)
 
 
-def test_non_finite_pixels_are_ignored_in_mean():
-    depth = constant(4.0)
-    depth[8:10, 8:12] = np.nan  # top half of the box below
+@pytest.mark.parametrize("non_finite", [np.nan, np.inf, -np.inf])
+def test_box_without_finite_pixels_gives_minus_one(non_finite):
+    depth_map = constant_map(1.0)
+    depth_map[0:20, 0:20] = non_finite
+    box_inside_non_finite_patch = box(10, 10, 6, 6)
 
-    out = bbs_to_depth(None, depth, [bb(10, 10, 4, 4)])
+    boxes_with_depth = bbs_to_depth(None, depth_map, [box_inside_non_finite_patch])
 
-    assert out[0][7] == pytest.approx(4.0)
+    assert depth_of(boxes_with_depth[0]) == NOT_SET
+
+
+def test_non_finite_pixels_are_left_out_of_the_mean():
+    depth_map = gradient_x()
+    depth_map[:, 45:48] = np.nan
+    box_over_columns_45_to_54 = box(50, 20, 10, 6)
+
+    boxes_with_depth = bbs_to_depth(None, depth_map, [box_over_columns_45_to_54])
+
+    finite_columns_mean = mean_of_range(48, 55)
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(finite_columns_mean)
 
 
 def test_box_partly_outside_is_clipped_to_image():
-    # w=10 at xc=2 would cover columns -3..6; clipped to 0..6
-    out = bbs_to_depth(None, gradient_x(), [bb(2, 10, 10, 4)])
+    box_over_columns_minus_3_to_6 = box(2, 10, 10, 4)
 
-    assert out[0][7] == pytest.approx(np.mean(np.arange(0, 7)))
+    boxes_with_depth = bbs_to_depth(None, gradient_x(), [box_over_columns_minus_3_to_6])
+
+    inside_columns_mean = mean_of_range(0, 7)
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(inside_columns_mean)
 
 
-@pytest.mark.parametrize("xc, yc", [(200, 10), (50, 200)])
-def test_box_fully_past_right_or_bottom_gives_minus_one(xc, yc):
-    out = bbs_to_depth(None, gradient_x(), [bb(xc, yc, 20, 4)])
+@pytest.mark.parametrize("x_center, y_center", [(200, 10), (50, 200)], ids=["past right", "past bottom"])
+def test_box_fully_past_right_or_bottom_gives_minus_one(x_center, y_center):
+    box_outside_image = box(x_center, y_center, 20, 4)
 
-    assert out[0][7] == -1.0
+    boxes_with_depth = bbs_to_depth(None, gradient_x(), [box_outside_image])
+
+    assert depth_of(boxes_with_depth[0]) == NOT_SET
 
 
 def test_box_fully_past_left_edge_reads_wrapped_columns():
-    # QUIRK: x2 = -40 is negative, so depth[:, 0:-40] reads columns 0..59 instead of an empty ROI (-1.0); hans-uos/hans-study-project#34
-    out = bbs_to_depth(None, gradient_x(), [bb(-50, 10, 20, 4)])
+    box_over_columns_minus_60_to_minus_41 = box(-50, 10, 20, 4)
 
-    assert out[0][7] == pytest.approx(np.mean(np.arange(0, 60)))
+    boxes_with_depth = bbs_to_depth(None, gradient_x(), [box_over_columns_minus_60_to_minus_41])
+
+    # QUIRK: x2 = -40 is negative, so depth[:, 0:-40] reads columns 0..59 instead of an empty ROI (-1.0); hans-uos/hans-study-project#34
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(mean_of_range(0, 60))
 
 
 def test_box_fully_past_top_edge_reads_wrapped_rows():
+    box_over_rows_minus_60_to_minus_41 = box(10, -50, 4, 20)
+
+    boxes_with_depth = bbs_to_depth(None, gradient_y(), [box_over_rows_minus_60_to_minus_41])
+
     # QUIRK: y2 = -40 is negative, so rows 0..9 are read instead of an empty ROI (-1.0); hans-uos/hans-study-project#34
-    depth = np.tile(np.arange(H, dtype=float)[:, None], (1, W))  # depth = row index
-
-    out = bbs_to_depth(None, depth, [bb(10, -50, 4, 20)])
-
-    assert out[0][7] == pytest.approx(np.mean(np.arange(0, 10)))
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(mean_of_range(0, 10))
 
 
-@pytest.mark.parametrize("bbs", [None, []])
-def test_no_boxes_gives_empty_list(bbs):
-    assert bbs_to_depth(None, constant(1.0), bbs) == []
+@pytest.mark.parametrize("no_boxes", [None, []])
+def test_bbs_to_depth_with_no_boxes_gives_empty_list(no_boxes):
+    boxes_with_depth = bbs_to_depth(None, constant_map(1.0), no_boxes)
+
+    assert boxes_with_depth == []
 
 
 def test_no_depth_map_returns_boxes_unchanged():
     boxes = [[10, 10, 4, 4, -1, 0, 0.9, -1]]
 
-    out = bbs_to_depth(None, None, boxes)
+    returned_boxes = bbs_to_depth(None, None, boxes)
 
-    assert out == boxes
-    assert out is not boxes
+    assert returned_boxes == boxes
+
+
+def test_no_depth_map_returns_a_new_list():
+    boxes = [[10, 10, 4, 4, -1, 0, 0.9, -1]]
+
+    returned_boxes = bbs_to_depth(None, None, boxes)
+
+    assert returned_boxes is not boxes
 
 
 # --- TaskController.get_depth ---------------------------------------------
 
 
-class FakeDepth:
-    """Stands in for `_predict_and_normalize_depth`: returns `maps` in turn, counts calls."""
+class FakeDepthEstimator:
+    """Stands in for `TaskController._predict_and_normalize_depth`.
 
-    def __init__(self, *maps):
-        self.maps = list(maps)
+    Returns the same `depth_map` on every call and counts the calls.
+    """
+
+    def __init__(self, depth_map=None):
+        self.depth_map = depth_map
         self.calls = 0
 
-    def __call__(self, im0):
-        m = self.maps[min(self.calls, len(self.maps) - 1)]
+    def __call__(self, image):
         self.calls += 1
-        return m
+        return self.depth_map
 
 
-def make_controller(*maps):
-    controller = TaskController(run_depth_estimator=True)
-    fake = FakeDepth(*maps)
-    controller._predict_and_normalize_depth = fake
-    return controller, fake
+def controller_with(fake_estimator):
+    controller = TaskController()
+    controller._predict_and_normalize_depth = fake_estimator
+    return controller
 
 
-IM0 = np.zeros((H, W, 3), dtype=np.uint8)
-EMPTY_PREV = np.empty((0, 8))
+def test_recompute_frame_returns_new_map():
+    new_map = constant_map(2.0)
+    fake = FakeDepthEstimator(new_map)
+
+    depth_map, _ = controller_with(fake).get_depth(BLANK_IMAGE, 0, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES)
+
+    assert depth_map is new_map
 
 
-def test_recompute_frame_uses_new_map():
-    controller, fake = make_controller(constant(2.0))
+def test_recompute_frame_gives_boxes_depth_from_new_map():
+    fake = FakeDepthEstimator(constant_map(2.0))
 
-    depthmap, out = controller.get_depth(IM0, 0, [bb(10, 10, 4, 4)], EMPTY_PREV, depthmap=None)
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, 0, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES)
 
-    assert fake.calls == 1
-    assert depthmap is fake.maps[0]
-    assert out[0][7] == pytest.approx(2.0)
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(2.0)
 
 
-def test_map_recomputed_only_every_tenth_frame():
-    controller, fake = make_controller(constant(1.0))
-    depthmap, prev = None, EMPTY_PREV
-    calls_at = []
+@pytest.mark.parametrize(
+    "frame, expected_calls",
+    [(0, 1), (1, 0), (9, 0), (10, 1), (11, 0), (20, 1)],
+)
+def test_map_recomputed_only_every_tenth_frame(frame, expected_calls):
+    fake = FakeDepthEstimator(constant_map(1.0))
+    cached_map = constant_map(0.0)
 
-    for frame in range(25):
-        before = fake.calls
-        depthmap, out = controller.get_depth(IM0, frame, [bb(10, 10, 4, 4)], prev, depthmap=depthmap)
-        prev = np.array(out)
-        if fake.calls > before:
-            calls_at.append(frame)
+    controller_with(fake).get_depth(BLANK_IMAGE, frame, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES, depthmap=cached_map)
 
-    assert calls_at == [0, 10, 20]
+    assert fake.calls == expected_calls
 
 
 def test_map_recomputed_when_no_cached_map():
-    controller, fake = make_controller(constant(1.0))
+    fake = FakeDepthEstimator(constant_map(1.0))
 
-    controller.get_depth(IM0, 7, [bb(10, 10, 4, 4)], EMPTY_PREV, depthmap=None)
+    controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES, depthmap=None)
 
     assert fake.calls == 1
 
 
-@pytest.mark.parametrize("frame_factor, frame, recomputed", [(5, 5, True), (5, 7, False), (1, 3, True)])
-def test_frame_factor_sets_recompute_period(frame_factor, frame, recomputed):
-    controller, fake = make_controller(constant(1.0))
+@pytest.mark.parametrize(
+    "frame_factor, frame, expected_calls",
+    [(5, 5, 1), (5, 7, 0), (1, 3, 1)],
+)
+def test_frame_factor_sets_recompute_period(frame_factor, frame, expected_calls):
+    fake = FakeDepthEstimator(constant_map(1.0))
+    cached_map = constant_map(0.0)
 
-    controller.get_depth(IM0, frame, [], EMPTY_PREV, depthmap=constant(0.0), frame_factor=frame_factor)
+    controller_with(fake).get_depth(BLANK_IMAGE, frame, [], NO_PREVIOUS_BOXES, depthmap=cached_map, frame_factor=frame_factor)
 
-    assert fake.calls == (1 if recomputed else 0)
+    assert fake.calls == expected_calls
+
+
+def test_between_recomputes_cached_map_is_returned():
+    fake = FakeDepthEstimator()
+    cached_map = constant_map(1.0)
+
+    depth_map, _ = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES, depthmap=cached_map)
+
+    assert depth_map is cached_map
+    assert fake.calls == 0
 
 
 def test_between_recomputes_depth_copied_by_track_id():
-    controller, fake = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, track_id=7, cls=0, depth=5.0), bb(60, 30, 4, 4, track_id=8, cls=0, depth=9.0)])
-    cached = constant(1.0)
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([
+        box(10, 10, 4, 4, track_id=7, depth=5.0),
+        box(60, 30, 4, 4, track_id=8, depth=9.0),
+    ])
+    moved_track_8 = box(80, 40, 4, 4, track_id=8)
 
-    depthmap, out = controller.get_depth(IM0, 3, [bb(80, 40, 4, 4, track_id=8, cls=0)], prev, depthmap=cached)
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [moved_track_8], previous_boxes, depthmap=constant_map(1.0))
 
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(9.0)  # from track 8, not from the cached map
     assert fake.calls == 0
-    assert depthmap is cached
-    assert out[0][7] == pytest.approx(9.0)  # from track 8, not from the cached map
 
 
 def test_between_recomputes_untracked_box_copies_by_class():
-    controller, _ = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, cls=39, depth=5.0), bb(60, 30, 4, 4, cls=41, depth=9.0)])
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([
+        box(10, 10, 4, 4, cls=39, depth=5.0),
+        box(60, 30, 4, 4, cls=41, depth=9.0),
+    ])
+    untracked_class_41 = box(80, 40, 4, 4, cls=41)
 
-    _, out = controller.get_depth(IM0, 3, [bb(80, 40, 4, 4, cls=41)], prev, depthmap=constant(1.0))
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [untracked_class_41], previous_boxes, depthmap=constant_map(1.0))
 
-    assert out[0][7] == pytest.approx(9.0)
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(9.0)
+    assert fake.calls == 0
 
 
 def test_untracked_boxes_of_same_class_all_copy_first_match():
-    controller, _ = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, cls=39, depth=5.0), bb(60, 30, 4, 4, cls=39, depth=9.0)])
-    outputs = [bb(10, 10, 4, 4, cls=39), bb(60, 30, 4, 4, cls=39)]
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([
+        box(10, 10, 4, 4, cls=39, depth=5.0),
+        box(60, 30, 4, 4, cls=39, depth=9.0),
+    ])
+    same_two_boxes_untracked = [box(10, 10, 4, 4, cls=39), box(60, 30, 4, 4, cls=39)]
 
-    _, out = controller.get_depth(IM0, 3, outputs, prev, depthmap=constant(1.0))
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, same_two_boxes_untracked, previous_boxes, depthmap=constant_map(1.0))
 
+    depths = [depth_of(b) for b in boxes_with_depth]
     # QUIRK: class match takes the first previous box of that class, so both boxes get 5.0 (second should be 9.0); hans-uos/hans-study-project#36
-    assert [b[7] for b in out] == [5.0, 5.0]
+    assert depths == [5.0, 5.0]
+    assert fake.calls == 0
 
 
 def test_tracked_box_without_id_match_does_not_fall_back_to_class():
-    controller, _ = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, track_id=7, cls=39, depth=5.0)])
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([box(10, 10, 4, 4, track_id=7, cls=39, depth=5.0)])
+    new_track_same_class = box(10, 10, 4, 4, track_id=99, cls=39)
+    cached_map = constant_map(1.0)
 
-    _, out = controller.get_depth(IM0, 3, [bb(10, 10, 4, 4, track_id=99, cls=39)], prev, depthmap=constant(1.0))
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [new_track_same_class], previous_boxes, depthmap=cached_map)
 
-    assert out[0][7] == pytest.approx(1.0)  # from the cached map
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(1.0)  # from the cached map, not the class-39 box
+    assert fake.calls == 0
 
 
 def test_unmatched_box_gets_depth_from_cached_map():
-    controller, fake = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, cls=39, depth=5.0)])
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([box(10, 10, 4, 4, cls=39, depth=5.0)])
+    box_of_new_class = box(60, 30, 4, 4, cls=41)
 
-    _, out = controller.get_depth(IM0, 3, [bb(60, 30, 4, 4, cls=41)], prev, depthmap=constant(2.5))
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box_of_new_class], previous_boxes, depthmap=constant_map(2.5))
 
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(2.5)
     assert fake.calls == 0
-    assert out[0][7] == pytest.approx(2.5)
 
 
-def test_copied_minus_one_is_recomputed_from_cached_map():
-    controller, _ = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, track_id=7, depth=-1.0)])
+def test_previous_box_without_depth_falls_back_to_cached_map():
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([box(10, 10, 4, 4, track_id=7, depth=NOT_SET)])
+    same_track = box(10, 10, 4, 4, track_id=7)
 
-    _, out = controller.get_depth(IM0, 3, [bb(10, 10, 4, 4, track_id=7)], prev, depthmap=constant(2.5))
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [same_track], previous_boxes, depthmap=constant_map(2.5))
 
-    assert out[0][7] == pytest.approx(2.5)
-
-
-def test_copy_mutates_caller_boxes():
-    controller, _ = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, track_id=7, depth=5.0)])
-    outputs = [bb(10, 10, 4, 4, track_id=7)]
-
-    controller.get_depth(IM0, 3, outputs, prev, depthmap=constant(1.0))
-
-    assert outputs[0][7] == 5.0
-
-
-@pytest.mark.parametrize("prev", [np.empty((0, 8)), np.array([])])
-def test_empty_prev_outputs_uses_cached_map(prev):
-    controller, fake = make_controller()
-
-    depthmap, out = controller.get_depth(IM0, 3, [bb(10, 10, 4, 4)], prev, depthmap=constant(3.0))
-
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(2.5)
     assert fake.calls == 0
-    assert out[0][7] == pytest.approx(3.0)
 
 
-def test_no_boxes_gives_empty_list():
-    controller, _ = make_controller()
-    prev = np.array([bb(10, 10, 4, 4, track_id=7, depth=5.0)])
+def test_copying_depth_mutates_caller_boxes():
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([box(10, 10, 4, 4, track_id=7, depth=5.0)])
+    caller_boxes = [box(10, 10, 4, 4, track_id=7)]
 
-    _, out = controller.get_depth(IM0, 3, [], prev, depthmap=constant(1.0))
+    controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, caller_boxes, previous_boxes, depthmap=constant_map(1.0))
 
-    assert out == []
+    assert depth_of(caller_boxes[0]) == 5.0
+    assert fake.calls == 0
+
+
+@pytest.mark.parametrize("no_previous_boxes", [np.empty((0, 8)), np.array([])], ids=["shape (0, 8)", "shape (0,)"])
+def test_empty_previous_boxes_uses_cached_map(no_previous_boxes):
+    fake = FakeDepthEstimator()
+
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box(10, 10, 4, 4)], no_previous_boxes, depthmap=constant_map(3.0))
+
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(3.0)
+    assert fake.calls == 0
+
+
+def test_get_depth_with_no_boxes_gives_empty_list():
+    fake = FakeDepthEstimator()
+    previous_boxes = np.array([box(10, 10, 4, 4, track_id=7, depth=5.0)])
+
+    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [], previous_boxes, depthmap=constant_map(1.0))
+
+    assert boxes_with_depth == []
+    assert fake.calls == 0
