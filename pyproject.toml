@@ -1,0 +1,18 @@
+# Tool configuration only. hans-legacy is not an installable package:
+# the code in aibox/ is run as scripts from that folder.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# aibox/ is the import root, the same as when the scripts are run from there.
+pythonpath = ["aibox"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["aibox"]
+# Measure only our own top-level modules (aibox/*.py). Subfolders hold vendored
+# model code (yolov5, strongsort, unidepth, midas), old code and assets.
+omit = ["aibox/*/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

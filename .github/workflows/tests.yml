@@ -1,0 +1,40 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same branch or PR cancels the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+          activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: "requirements-*.txt"
+          # Keep downloaded wheels (torch is large) in the cache between runs.
+          prune-cache: false
+
+      - name: Install CPU-only torch
+        run: uv pip install -r requirements-torch-cpu.txt
+
+      - name: Install test dependencies
+        run: uv pip install -r requirements-dev.txt
+
+      - name: Run tests with coverage
+        run: pytest --cov --cov-report=term-missing
