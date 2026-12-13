@@ -19,4 +19,4 @@ jobs:
           python-version: "3.11"
       - run: pip install -r requirements-test-torch-cpu.txt
       - run: pip install -r requirements-test.txt
-      - run: pytest --cov
+      - run: pytest -v --cov
