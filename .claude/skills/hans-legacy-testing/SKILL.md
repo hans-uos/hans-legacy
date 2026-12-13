@@ -1,6 +1,6 @@
 ---
 name: hans-legacy-testing
-description: Rules for writing tests in hans-legacy and finishing a test ticket. Use when writing or changing anything in tests/, or when working on a ticket from the "HANS: unit tests" board.
+description: Rules for writing tests in hans-legacy and finishing a test ticket. Use when writing or changing anything in tests/, or when working on a ticket from the HANS unit-tests board.
 ---
 
 # Testing hans-legacy
