@@ -1,4 +1,3 @@
-# CPU-only torch for tests and CI (no CUDA download). Same version as requirements.txt.
-# Kept in its own file because --index-url applies to the whole file.
+# CPU-only torch, same version as requirements.txt. Own file: --index-url applies to the whole file.
 --index-url https://download.pytorch.org/whl/cpu
 torch==2.2.0
