@@ -1,233 +1,312 @@
-"""C11 Overlap / grasp check: BraceletController.check_overlap in aibox/bracelet.py."""
+"""C11 Overlap / grasp check: BraceletController.check_overlap in aibox/bracelet.py.
+
+check_overlap(handBB, targetBB, frozen) returns (grasp, x, y, w, h, frozen) and writes
+controller.is_touched and controller.is_inside.
+"""
 
 import pytest
 
 from bracelet import BraceletController
 
 # Boxes are [x_center, y_center, w, h, ...] in pixels.
-# Target spans x 80..120, y 80..120.
+# The target spans x 80..120 and y 80..120.
 TARGET = [100, 100, 40, 40]
-HAND_W = HAND_H = 20
+
+# The target as the detector sees it when the hand occludes it: x 90..110, y 90..110.
+SHRUNK_TARGET = [100, 100, 20, 20]
+
+HAND_WIDTH = 20
+HAND_HEIGHT = 20
+
+FAR_AWAY = 300
 
 
-def hand_at(x, y, w=HAND_W, h=HAND_H):
+def hand_at(x, y, w=HAND_WIDTH, h=HAND_HEIGHT):
     return [x, y, w, h]
 
 
+def returned_box(result):
+    """The target box (x, y, w, h) that check_overlap returns, as a list."""
+    grasp, x, y, w, h, frozen = result
+    return [x, y, w, h]
+
+
+def state_other_than_overlap_flags(controller):
+    """A copy of the controller's fields without is_touched and is_inside."""
+    state = dict(vars(controller))
+    del state["is_touched"]
+    del state["is_inside"]
+    return state
+
+
 @pytest.fixture
-def bc():
+def controller():
     return BraceletController()
 
 
-def test_no_overlap_returns_no_grasp_and_clears_flags(bc):
-    result = bc.check_overlap(hand_at(200, 200), TARGET)
+def test_no_overlap_returns_no_grasp_and_clears_flags(controller):
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand_at(200, 200), TARGET)
 
-    assert result == (False, 100, 100, 40, 40, False)
-    assert bc.is_touched is False
-    assert bc.is_inside is False
-
-
-@pytest.mark.parametrize(
-    "side, hand",
-    [
-        ("left", hand_at(75, 100)),    # hand x 65..85 crosses target left edge 80
-        ("right", hand_at(125, 100)),  # hand x 115..135 crosses target right edge 120
-        ("top", hand_at(100, 75)),     # hand y 65..85 crosses target top edge 80
-        ("bottom", hand_at(100, 125)), # hand y 115..135 crosses target bottom edge 120
-    ],
-)
-def test_touching_a_side_sets_is_touched_without_grasp(bc, side, hand):
-    grasp, x, y, w, h, frozen = bc.check_overlap(hand, TARGET)
-
-    # Hand centre is outside the target, so no grasp even though the boxes overlap.
     assert grasp is False
-    assert (x, y, w, h) == (100, 100, 40, 40)
-    assert frozen is True
-    assert bc.is_touched is True
-    assert bc.is_inside is False
+    assert [x, y, w, h] == TARGET
+    assert frozen is False
+    assert controller.is_touched is False
+    assert controller.is_inside is False
 
 
 @pytest.mark.parametrize(
     "hand",
     [
-        hand_at(70, 100),   # hand right == target left (80)
-        hand_at(130, 100),  # hand left == target right (120)
-        hand_at(100, 70),   # hand bottom == target top (80)
-        hand_at(100, 130),  # hand top == target bottom (120)
+        # hand x 65..85 crosses the target's left edge (80)
+        pytest.param(hand_at(75, 100), id="left"),
+        # hand x 115..135 crosses the target's right edge (120)
+        pytest.param(hand_at(125, 100), id="right"),
+        # hand y 65..85 crosses the target's top edge (80)
+        pytest.param(hand_at(100, 75), id="top"),
+        # hand y 115..135 crosses the target's bottom edge (120)
+        pytest.param(hand_at(100, 125), id="bottom"),
     ],
 )
-def test_edges_that_just_meet_count_as_touching(bc, hand):
-    grasp, *_, frozen = bc.check_overlap(hand, TARGET)
+def test_touching_a_side_sets_is_touched_without_grasp(controller, hand):
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, TARGET)
 
-    assert bc.is_touched is True
-    assert frozen is True
+    # The hand centre is outside the target, so no grasp even though the boxes overlap.
     assert grasp is False
+    assert [x, y, w, h] == TARGET
+    assert frozen is True
+    assert controller.is_touched is True
+    assert controller.is_inside is False
 
 
 @pytest.mark.parametrize(
     "hand",
     [
-        hand_at(69, 100),   # 1 px left of target
-        hand_at(131, 100),  # 1 px right
-        hand_at(100, 69),   # 1 px above
-        hand_at(100, 131),  # 1 px below
+        # hand right edge == target left edge (80)
+        pytest.param(hand_at(70, 100), id="left"),
+        # hand left edge == target right edge (120)
+        pytest.param(hand_at(130, 100), id="right"),
+        # hand bottom edge == target top edge (80)
+        pytest.param(hand_at(100, 70), id="top"),
+        # hand top edge == target bottom edge (120)
+        pytest.param(hand_at(100, 130), id="bottom"),
     ],
 )
-def test_one_pixel_gap_is_not_touching(bc, hand):
-    grasp, *_, frozen = bc.check_overlap(hand, TARGET)
+def test_edges_that_just_meet_count_as_touching(controller, hand):
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, TARGET)
 
-    assert (grasp, frozen, bc.is_touched, bc.is_inside) == (False, False, False, False)
-
-
-def test_corners_that_just_meet_count_as_touching(bc):
-    # hand x 60..80, y 60..80: only the corner (80, 80) is shared.
-    grasp, *_, frozen = bc.check_overlap(hand_at(70, 70), TARGET)
-
-    assert bc.is_touched is True
-    assert frozen is True
     assert grasp is False
-
-
-def test_hand_fully_inside_sets_is_inside_and_grasp(bc):
-    grasp, x, y, w, h, frozen = bc.check_overlap(hand_at(100, 100), TARGET)
-
-    assert grasp is True
-    assert (x, y, w, h) == (100, 100, 40, 40)
     assert frozen is True
-    assert bc.is_inside is True
-    assert bc.is_touched is False
-
-
-def test_hand_inside_touching_the_edge_from_within_is_inside_and_touched(bc):
-    # hand x 80..100: left edges coincide.
-    grasp, *_ = bc.check_overlap(hand_at(90, 100), TARGET)
-
-    assert grasp is True
-    assert bc.is_inside is True
-    assert bc.is_touched is True
-
-
-def test_grasp_when_centre_inside_but_hand_crosses_edge(bc):
-    # hand x 75..95: crosses left edge, centre 85 is inside the target.
-    grasp, *_, frozen = bc.check_overlap(hand_at(85, 100), TARGET)
-
-    assert grasp is True
-    assert frozen is True
-    assert bc.is_touched is True
-    assert bc.is_inside is False
-
-
-@pytest.mark.parametrize("hand", [hand_at(80, 100), hand_at(120, 100), hand_at(100, 80), hand_at(100, 120)])
-def test_grasp_when_centre_lies_exactly_on_target_edge(bc, hand):
-    grasp, *_ = bc.check_overlap(hand, TARGET)
-
-    assert grasp is True
+    assert controller.is_touched is True
 
 
 @pytest.mark.parametrize(
     "hand",
     [
-        hand_at(79, 100, w=30),  # hand x 64..94 overlaps, centre 1 px left of target
-        hand_at(100, 121, h=30), # hand y 106..136 overlaps, centre 1 px below target
-        hand_at(78, 78, 30, 30), # overlaps the top-left corner, centre outside
+        # hand right edge 79, one pixel left of the target
+        pytest.param(hand_at(69, 100), id="left"),
+        # hand left edge 121, one pixel right of the target
+        pytest.param(hand_at(131, 100), id="right"),
+        # hand bottom edge 79, one pixel above the target
+        pytest.param(hand_at(100, 69), id="top"),
+        # hand top edge 121, one pixel below the target
+        pytest.param(hand_at(100, 131), id="bottom"),
     ],
 )
-def test_no_grasp_when_boxes_overlap_but_centre_is_outside(bc, hand):
-    grasp, *_, frozen = bc.check_overlap(hand, TARGET)
-
-    assert grasp is False
-    assert frozen is True
-    assert bc.is_touched is True
-
-
-def test_hand_enclosing_target_is_touched_not_inside_and_grasps(bc):
-    # hand x/y 50..150 covers the whole target.
-    grasp, *_, frozen = bc.check_overlap(hand_at(100, 100, 100, 100), TARGET)
-
-    assert grasp is True
-    assert frozen is True
-    assert bc.is_touched is True
-    assert bc.is_inside is False
-
-
-def test_extra_box_fields_are_ignored(bc):
-    hand = hand_at(100, 100) + [0.9, 1, 7, 0.5]
-    target = TARGET + [0.8, 39, 3, 1.2]
-
-    assert bc.check_overlap(hand, target) == (True, 100, 100, 40, 40, True)
-
-
-def test_half_widths_use_floor_division(bc):
-    # Odd sizes: target 41 wide -> half 20, so bounds are 80..120 like a 40 wide box.
-    # A hand with right edge 79 (x 70, w 19 -> half 9) does not touch.
-    bc.check_overlap(hand_at(70, 100, w=19), [100, 100, 41, 41])
-
-    assert bc.is_touched is False
-
-
-def test_frozen_box_fed_back_keeps_first_touch_size(bc):
-    # The caller (navigate_hand) stores the box returned at the first touch and
-    # passes it back as targetBB while frozen, so its size stays fixed.
-    _, *frozen_box, frozen = bc.check_overlap(hand_at(85, 100), TARGET)
-    assert (frozen_box, frozen) == ([100, 100, 40, 40], True)
-
-    grasp, *box, frozen = bc.check_overlap(hand_at(95, 100), frozen_box, frozen)
-
-    assert grasp is True
-    assert box == [100, 100, 40, 40]
-    assert frozen is True
-
-
-def test_frozen_flag_does_not_keep_size_by_itself(bc):
-    bc.check_overlap(hand_at(85, 100), TARGET)
-
-    # Occlusion shrinks the detected target to 20x20 while frozen=True.
-    # Hand x 75..95, centre 85: inside the first-touch box (80..120), outside the shrunk one (90..110).
-    grasp, *box, frozen = bc.check_overlap(hand_at(85, 100), [100, 100, 20, 20], frozen=True)
-
-    # QUIRK (hans-uos/hans-study-project#32): the `frozen` argument is never read; the box given is returned as is
-    # and grasp is judged against it, so freezing only works because navigate_hand
-    # feeds back the stored box.
-    assert box == [100, 100, 20, 20]
-    assert grasp is False
-    assert frozen is True
-
-
-@pytest.mark.parametrize("frozen_in", [True, False])
-def test_frozen_argument_does_not_change_result(bc, frozen_in):
-    # QUIRK: the `frozen` argument is never read; output only depends on the boxes (hans-uos/hans-study-project#32).
-    assert bc.check_overlap(hand_at(200, 200), TARGET, frozen=frozen_in) == (False, 100, 100, 40, 40, False)
-    assert bc.check_overlap(hand_at(100, 100), TARGET, frozen=frozen_in) == (True, 100, 100, 40, 40, True)
-
-
-@pytest.mark.parametrize("first_hand", [hand_at(100, 100), hand_at(75, 100)])
-def test_moving_away_after_touch_clears_state(bc, first_hand):
-    _, *box, frozen = bc.check_overlap(first_hand, TARGET)
-    assert frozen is True
-    assert bc.is_touched or bc.is_inside
-
-    grasp, *box, frozen = bc.check_overlap(hand_at(300, 300), box, frozen)
+def test_one_pixel_gap_is_not_touching(controller, hand):
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, TARGET)
 
     assert grasp is False
     assert frozen is False
-    assert bc.is_touched is False
-    assert bc.is_inside is False
+    assert controller.is_touched is False
+    assert controller.is_inside is False
 
 
-def test_only_is_touched_and_is_inside_are_written(bc):
-    before = {k: v for k, v in vars(bc).items() if k not in ("is_touched", "is_inside")}
+def test_corners_that_just_meet_count_as_touching(controller):
+    # hand x 60..80, y 60..80: only the corner (80, 80) is shared.
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand_at(70, 70), TARGET)
 
-    bc.check_overlap(hand_at(100, 100), TARGET, frozen=True)
-
-    after = {k: v for k, v in vars(bc).items() if k not in ("is_touched", "is_inside")}
-    assert after == before
-    assert bc.frozen is False  # the instance flag is the caller's job
+    assert grasp is False
+    assert frozen is True
+    assert controller.is_touched is True
 
 
-def test_input_boxes_are_not_modified(bc):
-    hand, target = hand_at(85, 100), list(TARGET)
+def test_hand_fully_inside_sets_is_inside_and_grasp(controller):
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand_at(100, 100), TARGET)
 
-    bc.check_overlap(hand, target)
+    assert grasp is True
+    assert [x, y, w, h] == TARGET
+    assert frozen is True
+    assert controller.is_inside is True
+    assert controller.is_touched is False
 
-    assert hand == [85, 100, 20, 20]
+
+def test_hand_inside_touching_the_edge_from_within_is_inside_and_touched(controller):
+    # hand x 80..100: the left edges coincide.
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand_at(90, 100), TARGET)
+
+    assert grasp is True
+    assert controller.is_inside is True
+    assert controller.is_touched is True
+
+
+def test_grasp_when_centre_inside_but_hand_crosses_edge(controller):
+    # hand x 75..95 crosses the left edge; its centre (85) is inside the target.
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand_at(85, 100), TARGET)
+
+    assert grasp is True
+    assert frozen is True
+    assert controller.is_touched is True
+    assert controller.is_inside is False
+
+
+@pytest.mark.parametrize(
+    "hand",
+    [
+        # hand centre x == target left edge (80)
+        pytest.param(hand_at(80, 100), id="left"),
+        # hand centre x == target right edge (120)
+        pytest.param(hand_at(120, 100), id="right"),
+        # hand centre y == target top edge (80)
+        pytest.param(hand_at(100, 80), id="top"),
+        # hand centre y == target bottom edge (120)
+        pytest.param(hand_at(100, 120), id="bottom"),
+    ],
+)
+def test_grasp_when_centre_lies_exactly_on_target_edge(controller, hand):
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, TARGET)
+
+    assert grasp is True
+
+
+@pytest.mark.parametrize(
+    "hand",
+    [
+        # hand x 64..94 overlaps; its centre is one pixel left of the target
+        pytest.param(hand_at(79, 100, w=30), id="left"),
+        # hand y 106..136 overlaps; its centre is one pixel below the target
+        pytest.param(hand_at(100, 121, h=30), id="bottom"),
+        # hand x/y 63..93 overlaps the top-left corner; its centre is outside
+        pytest.param(hand_at(78, 78, w=30, h=30), id="top_left_corner"),
+    ],
+)
+def test_no_grasp_when_boxes_overlap_but_centre_is_outside(controller, hand):
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, TARGET)
+
+    assert grasp is False
+    assert frozen is True
+    assert controller.is_touched is True
+
+
+def test_hand_enclosing_target_is_touched_not_inside_and_grasps(controller):
+    # hand x/y 50..150 covers the whole target.
+    hand_enclosing_target = hand_at(100, 100, w=100, h=100)
+
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand_enclosing_target, TARGET)
+
+    assert grasp is True
+    assert frozen is True
+    assert controller.is_touched is True
+    assert controller.is_inside is False
+
+
+def test_extra_box_fields_are_ignored(controller):
+    hand_track_id, hand_class_id, hand_confidence, hand_depth = 7, 1, 0.9, 0.5
+    target_track_id, target_class_id, target_confidence, target_depth = 3, 39, 0.8, 1.2
+    hand = hand_at(100, 100) + [hand_track_id, hand_class_id, hand_confidence, hand_depth]
+    target = TARGET + [target_track_id, target_class_id, target_confidence, target_depth]
+
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, target)
+
+    assert grasp is True
+    assert [x, y, w, h] == TARGET
+    assert frozen is True
+
+
+def test_half_widths_use_floor_division(controller):
+    # 41 // 2 == 20, so this box also spans 80..120, like the 40 wide TARGET.
+    target_41_wide = [100, 100, 41, 41]
+    # 19 // 2 == 9, so this hand spans 61..79 and stops one pixel short of 80.
+    hand_19_wide = hand_at(70, 100, w=19)
+
+    controller.check_overlap(hand_19_wide, target_41_wide)
+
+    assert controller.is_touched is False
+
+
+def test_frozen_box_fed_back_keeps_first_touch_size(controller):
+    """The caller keeps the first-touch box, so a shrunk detection does not cost the grasp.
+
+    The freezing itself happens in navigate_hand (bracelet.py:417-425): it stores the box
+    returned at the first touch and passes it back as targetBB while frozen. check_overlap
+    only judges the box it is given.
+    """
+    # hand x 75..95, centre 85: inside the first-touch box (80..120),
+    # outside SHRUNK_TARGET (90..110).
+    hand = hand_at(85, 100)
+    first_touch = controller.check_overlap(hand, TARGET)
+    first_touch_box = returned_box(first_touch)
+
+    # While frozen, the caller passes first_touch_box instead of SHRUNK_TARGET.
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, first_touch_box, frozen=True)
+
+    assert grasp is True
+    assert [x, y, w, h] == first_touch_box
+    assert first_touch_box == TARGET
+    assert frozen is True
+
+
+def test_frozen_flag_does_not_keep_size_by_itself(controller):
+    # hand x 75..95, centre 85: inside TARGET (80..120), outside SHRUNK_TARGET (90..110).
+    # No state carries over between calls, so a first touch beforehand would change nothing.
+    hand = hand_at(85, 100)
+
+    grasp, x, y, w, h, frozen = controller.check_overlap(hand, SHRUNK_TARGET, frozen=True)
+
+    assert [x, y, w, h] == SHRUNK_TARGET  # QUIRK: frozen=True is never read (#32)
+    assert grasp is False  # QUIRK: judged against the shrunk box despite frozen=True (#32)
+    assert frozen is True
+
+
+@pytest.mark.parametrize(
+    "first_hand, touched_at_first, inside_at_first",
+    [
+        # hand x/y 90..110, fully inside the target
+        pytest.param(hand_at(100, 100), False, True, id="inside"),
+        # hand x 65..85, across the target's left edge
+        pytest.param(hand_at(75, 100), True, False, id="touching_left"),
+    ],
+)
+def test_moving_away_after_touch_clears_state(
+    controller, first_hand, touched_at_first, inside_at_first
+):
+    first_touch = controller.check_overlap(first_hand, TARGET)
+    first_touch_box = returned_box(first_touch)
+    assert controller.is_touched is touched_at_first
+    assert controller.is_inside is inside_at_first
+
+    far_hand = hand_at(FAR_AWAY, FAR_AWAY)
+    grasp, x, y, w, h, frozen = controller.check_overlap(far_hand, first_touch_box, frozen=True)
+
+    assert grasp is False
+    assert frozen is False
+    assert controller.is_touched is False
+    assert controller.is_inside is False
+
+
+def test_only_is_touched_and_is_inside_are_written(controller):
+    state_before = state_other_than_overlap_flags(controller)
+
+    controller.check_overlap(hand_at(100, 100), TARGET, frozen=True)
+
+    state_after = state_other_than_overlap_flags(controller)
+    assert state_after == state_before
+
+
+def test_input_boxes_are_not_modified(controller):
+    hand = hand_at(85, 100)
+    target = list(TARGET)
+
+    controller.check_overlap(hand, target)
+
+    assert hand == [85, 100, HAND_WIDTH, HAND_HEIGHT]
     assert target == TARGET
