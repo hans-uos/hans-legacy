@@ -9,35 +9,60 @@ The functions open OpenCV windows inside their logic, so the GUI calls are
 patched to no-ops.
 """
 
-import cv2
 import numpy as np
 import pytest
 
-from resources import depth_navigation_functions as dnf
+from resources import depth_navigation_functions as navigation
+
+
+def do_nothing(*args, **kwargs):
+    return None
+
+
+def no_key_pressed(*args, **kwargs):
+    return -1
 
 
 @pytest.fixture(autouse=True)
 def no_gui(monkeypatch):
-    monkeypatch.setattr(dnf.cv2, "imshow", lambda *a, **k: None)
-    monkeypatch.setattr(dnf.cv2, "waitKey", lambda *a, **k: -1)
-    monkeypatch.setattr(dnf.cv2, "setWindowProperty", lambda *a, **k: None)
+    monkeypatch.setattr(navigation.cv2, "imshow", do_nothing)
+    monkeypatch.setattr(navigation.cv2, "setWindowProperty", do_nothing)
+    monkeypatch.setattr(navigation.cv2, "waitKey", no_key_pressed)
 
 
-def bb(x, y, w=10, h=10, depth=1.0):
+def bounding_box(center_x, center_y, width=10, height=10, depth=1.0):
     """A bounding box as bracelet.py passes it: [x, y, w, h, id, cls, conf, depth]."""
-    return [x, y, w, h, 0, 0, 0.9, depth]
+    track_id = 0
+    class_id = 0
+    confidence = 0.9
+    return [center_x, center_y, width, height, track_id, class_id, confidence, depth]
 
+
+IMAGE_SIZE = 100
+OBSTACLE_THRESHOLD = 1  # as bracelet.navigate_hand passes it
+CLEARING_MARGIN = 10  # bbs_dilation in map_obstacles
 
 # Hand bottom-left, target top-right, both far from the image edges.
-HAND = bb(20, 80)
-TARGET = bb(80, 20)
+HAND_DEPTH = 1.0
+HAND = bounding_box(20, 80, depth=HAND_DEPTH)
+TARGET = bounding_box(80, 20)
+
+
+def depth_map_filled_with(value, height=IMAGE_SIZE, width=IMAGE_SIZE):
+    return np.full((height, width), value)
+
+
+def empty_mask():
+    return np.zeros((IMAGE_SIZE, IMAGE_SIZE), np.uint8)
 
 
 # --- map_obstacles ---------------------------------------------------------
 
 
 def test_map_obstacles_returns_uint8_mask_with_depth_map_shape():
-    mask = dnf.map_obstacles(HAND, TARGET, np.full((100, 120), 1.0), metric=True)
+    depth_map = depth_map_filled_with(1.0, height=100, width=120)
+
+    mask = navigation.map_obstacles(HAND, TARGET, depth_map, metric=True)
 
     assert mask.dtype == np.uint8
     assert mask.shape == (100, 120)
@@ -45,16 +70,18 @@ def test_map_obstacles_returns_uint8_mask_with_depth_map_shape():
 
 @pytest.mark.parametrize("metric", [True, False])
 def test_map_obstacles_flat_depth_map_gives_empty_mask(metric):
-    hand = bb(20, 80, depth=2.0)
-    mask = dnf.map_obstacles(hand, TARGET, np.full((100, 100), 2.0), metric)
+    flat_depth_map = depth_map_filled_with(HAND_DEPTH)
+
+    mask = navigation.map_obstacles(HAND, TARGET, flat_depth_map, metric)
 
     assert not mask.any()
 
 
 def test_map_obstacles_metric_marks_pixels_closer_than_hand():
-    depth = np.full((100, 100), 2.0)  # background behind the hand
-    depth[45:55, 45:55] = 0.5  # closer than the hand
-    mask = dnf.map_obstacles(bb(20, 80, depth=1.0), TARGET, depth, metric=True)
+    depth_map = depth_map_filled_with(2.0)  # background behind the hand
+    depth_map[45:55, 45:55] = 0.5  # closer than the hand
+
+    mask = navigation.map_obstacles(HAND, TARGET, depth_map, metric=True)
 
     assert mask[50, 50] == 1
     assert mask[5, 95] == 0
@@ -62,39 +89,63 @@ def test_map_obstacles_metric_marks_pixels_closer_than_hand():
 
 def test_map_obstacles_disparity_marks_pixels_with_larger_disparity():
     # metric=False: values are disparity, so larger means closer.
-    depth = np.full((100, 100), 50.0)
-    depth[45:55, 45:55] = 200.0
-    mask = dnf.map_obstacles(bb(20, 80, depth=100.0), TARGET, depth, metric=False)
+    hand_disparity = 100.0
+    hand = bounding_box(20, 80, depth=hand_disparity)
+    depth_map = depth_map_filled_with(50.0)
+    depth_map[45:55, 45:55] = 200.0
+
+    mask = navigation.map_obstacles(hand, TARGET, depth_map, metric=False)
 
     assert mask[50, 50] == 1
     assert mask[5, 95] == 0
 
 
 def test_map_obstacles_dilates_each_obstacle_pixel_to_3x3():
-    depth = np.full((100, 100), 2.0)
-    depth[50, 50] = 0.5
-    mask = dnf.map_obstacles(bb(20, 80, depth=1.0), TARGET, depth, metric=True)
-
-    expected = np.zeros((100, 100), np.uint8)
+    depth_map = depth_map_filled_with(2.0)
+    depth_map[50, 50] = 0.5
+    expected = empty_mask()
     expected[49:52, 49:52] = 1
+
+    mask = navigation.map_obstacles(HAND, TARGET, depth_map, metric=True)
+
     np.testing.assert_array_equal(mask, expected)
 
 
-def test_map_obstacles_clears_hand_and_target_boxes_with_10px_margin():
-    depth = np.full((100, 100), 0.5)  # everything closer than the hand
-    mask = dnf.map_obstacles(bb(20, 80, depth=1.0), TARGET, depth, metric=True)
+def test_map_obstacles_clears_hand_box_with_10px_margin():
+    everything_closer = depth_map_filled_with(0.5)
+    hand_center_x, hand_center_y, hand_width = HAND[:3]
+    hand_left_edge = int(hand_center_x - hand_width / 2)
+    first_cleared_column = hand_left_edge - CLEARING_MARGIN
 
-    # Hand box spans x 15..25, y 75..85; cleared 10 px beyond that.
-    assert mask[80, 20] == 0
-    assert mask[80, 7] == 0  # inside margin, 1 px from dilation edge
-    assert mask[20, 80] == 0  # target centre
-    assert mask[50, 50] == 1  # between them: obstacle
+    mask = navigation.map_obstacles(HAND, TARGET, everything_closer, metric=True)
+
+    # The obstacle just left of the cleared area dilates one pixel into it.
+    assert mask[hand_center_y, first_cleared_column] == 1
+    assert mask[hand_center_y, first_cleared_column + 1] == 0
+
+
+def test_map_obstacles_clears_target_box():
+    everything_closer = depth_map_filled_with(0.5)
+    target_center_x, target_center_y = TARGET[:2]
+
+    mask = navigation.map_obstacles(HAND, TARGET, everything_closer, metric=True)
+
+    assert mask[target_center_y, target_center_x] == 0
+
+
+def test_map_obstacles_marks_closer_pixels_between_hand_and_target():
+    everything_closer = depth_map_filled_with(0.5)
+
+    mask = navigation.map_obstacles(HAND, TARGET, everything_closer, metric=True)
+
+    assert mask[50, 50] == 1
 
 
 def test_map_obstacles_box_at_top_left_edge_is_not_cleared():
-    depth = np.full((100, 100), 0.5)
-    hand = bb(5, 5, depth=1.0)
-    mask = dnf.map_obstacles(hand, TARGET, depth, metric=True)
+    everything_closer = depth_map_filled_with(0.5)
+    hand_in_corner = bounding_box(5, 5, depth=HAND_DEPTH)
+
+    mask = navigation.map_obstacles(hand_in_corner, TARGET, everything_closer, metric=True)
 
     # QUIRK: hand_top - 10 is negative, so the slice start wraps to the end of
     # the array, the slice is empty and the hand box is left marked as obstacle.
@@ -105,153 +156,268 @@ def test_map_obstacles_box_at_top_left_edge_is_not_cleared():
 
 
 def test_check_obstacles_wall_between_hand_and_target_is_true():
-    mask = np.zeros((100, 100), np.uint8)
+    mask = empty_mask()
     mask[:, 50] = 1  # vertical wall
-    assert dnf.check_obstacles_between_points(HAND, TARGET, mask, 1) is True
+
+    has_obstacle = navigation.check_obstacles_between_points(HAND, TARGET, mask, OBSTACLE_THRESHOLD)
+
+    assert has_obstacle is True
 
 
 def test_check_obstacles_clear_path_is_false():
-    mask = np.zeros((100, 100), np.uint8)
+    mask = empty_mask()
     mask[:, 95] = 1  # wall outside the hand-target rectangle
-    assert dnf.check_obstacles_between_points(HAND, TARGET, mask, 1) is False
+
+    has_obstacle = navigation.check_obstacles_between_points(HAND, TARGET, mask, OBSTACLE_THRESHOLD)
+
+    assert has_obstacle is False
 
 
 def test_check_obstacles_horizontally_aligned_ignores_wall():
-    mask = np.zeros((100, 100), np.uint8)
+    mask = empty_mask()
     mask[:, 50] = 1
-    hand, target = bb(20, 50), bb(80, 50)
+    hand_left = bounding_box(20, 50)
+    target_right_same_row = bounding_box(80, 50)
+
+    has_obstacle = navigation.check_obstacles_between_points(
+        hand_left, target_right_same_row, mask, OBSTACLE_THRESHOLD
+    )
 
     # QUIRK: hand and target on the same row (or column) always return False,
     # even with a wall between them ("TO EXPAND" in the code).
-    assert dnf.check_obstacles_between_points(hand, target, mask, 1) is False
+    assert has_obstacle is False
 
 
-@pytest.mark.parametrize(
-    "metric, hand_depth, background, wall",
+# The way bracelet.navigate_hand chains them: map_obstacles, then the check.
+DEPTH_UNITS = pytest.mark.parametrize(
+    "metric, hand_depth, background_depth, wall_depth",
     [
         (True, 1.0, 2.0, 0.5),  # metres: smaller is closer
         (False, 100.0, 50.0, 200.0),  # disparity: larger is closer
     ],
 )
-def test_check_obstacles_on_map_obstacles_mask(metric, hand_depth, background, wall):
-    # The way bracelet.navigate_hand chains them: mask, then threshold 1.
-    hand = bb(20, 80, depth=hand_depth)
-    depth = np.full((100, 100), background)
-    assert dnf.check_obstacles_between_points(
-        hand, TARGET, dnf.map_obstacles(hand, TARGET, depth, metric), 1
-    ) is False
 
-    depth[:, 48:52] = wall
-    assert dnf.check_obstacles_between_points(
-        hand, TARGET, dnf.map_obstacles(hand, TARGET, depth, metric), 1
-    ) is True
+
+@DEPTH_UNITS
+def test_check_obstacles_on_mapped_depth_without_wall_is_false(
+    metric, hand_depth, background_depth, wall_depth
+):
+    hand = bounding_box(20, 80, depth=hand_depth)
+    depth_map = depth_map_filled_with(background_depth)
+
+    obstacle_mask = navigation.map_obstacles(hand, TARGET, depth_map, metric)
+    has_obstacle = navigation.check_obstacles_between_points(
+        hand, TARGET, obstacle_mask, OBSTACLE_THRESHOLD
+    )
+
+    assert has_obstacle is False
+
+
+@DEPTH_UNITS
+def test_check_obstacles_on_mapped_depth_with_wall_is_true(
+    metric, hand_depth, background_depth, wall_depth
+):
+    hand = bounding_box(20, 80, depth=hand_depth)
+    depth_map = depth_map_filled_with(background_depth)
+    depth_map[:, 48:52] = wall_depth
+
+    obstacle_mask = navigation.map_obstacles(hand, TARGET, depth_map, metric)
+    has_obstacle = navigation.check_obstacles_between_points(
+        hand, TARGET, obstacle_mask, OBSTACLE_THRESHOLD
+    )
+
+    assert has_obstacle is True
 
 
 # --- find_obstacle_target_point --------------------------------------------
 
+# Hand (20, 90) and target (80, 10) span the ROI rows 10..89, cols 20..79.
+HAND_BELOW_LEFT = bounding_box(20, 90)
+TARGET_ABOVE_RIGHT = bounding_box(80, 10)
+HAND_BELOW_RIGHT = bounding_box(80, 90)
+TARGET_ABOVE_LEFT = bounding_box(20, 10)
+ROI_TOP = 10
+ROI_LEFT = 20
+
+DEFAULT_LEEWAY = 10
+
+# The block below sits at ROI rows 30..49, cols 10..49. Harris corners, after
+# dilation, are found one pixel outside it.
+BLOCK_TOP_ROW_IN_ROI = 30
+LEFT_CORNER_X_IN_ROI = 9
+RIGHT_CORNER_X_IN_ROI = 51
+TOP_CORNER_Y_IN_ROI = 29
+
 
 def block_mask():
     """Obstacle block at image rows 40..59, cols 30..69."""
-    mask = np.zeros((100, 100), np.uint8)
+    mask = empty_mask()
     mask[40:60, 30:70] = 1
     return mask
 
 
-def test_find_obstacle_target_point_moving_right_picks_left_corner():
-    # Hand (20, 90) up-right to target (80, 10): ROI is rows 10..89, cols 20..79,
-    # so the block sits at ROI rows 30..49, cols 10..49.
-    point, roi_min_y = dnf.find_obstacle_target_point(bb(20, 90), bb(80, 10), block_mask())
+def region_of_interest(mask):
+    return mask[ROI_TOP:90, ROI_LEFT:80]
+
+
+def test_find_obstacle_target_point_moving_right_picks_left_corner_plus_leeway():
+    expected_point = [LEFT_CORNER_X_IN_ROI + DEFAULT_LEEWAY, TOP_CORNER_Y_IN_ROI + DEFAULT_LEEWAY]
+
+    point, _ = navigation.find_obstacle_target_point(HAND_BELOW_LEFT, TARGET_ABOVE_RIGHT, block_mask())
+
+    assert point == expected_point
+
+
+def test_find_obstacle_target_point_moving_left_picks_right_corner_plus_leeway():
+    expected_point = [RIGHT_CORNER_X_IN_ROI + DEFAULT_LEEWAY, TOP_CORNER_Y_IN_ROI + DEFAULT_LEEWAY]
+
+    point, _ = navigation.find_obstacle_target_point(HAND_BELOW_RIGHT, TARGET_ABOVE_LEFT, block_mask())
+
+    assert point == expected_point
+
+
+def test_find_obstacle_target_point_leeway_lands_on_the_obstacle():
+    roi = region_of_interest(block_mask())
+
+    point, _ = navigation.find_obstacle_target_point(HAND_BELOW_LEFT, TARGET_ABOVE_RIGHT, block_mask())
+    point_x, point_y = point
+
+    # QUIRK: leeway is always added, so moving right the left corner is shifted
+    # right and down, onto the obstacle, instead of away from it.
+    assert roi[point_y, point_x] == 1
+
+
+def test_find_obstacle_target_point_leeway_zero_returns_raw_corner():
+    point, _ = navigation.find_obstacle_target_point(
+        HAND_BELOW_LEFT, TARGET_ABOVE_RIGHT, block_mask(), leeway=0
+    )
+
+    assert point == [LEFT_CORNER_X_IN_ROI, TOP_CORNER_Y_IN_ROI]
+
+
+def test_find_obstacle_target_point_returns_roi_coordinates():
+    corner_in_image = [LEFT_CORNER_X_IN_ROI + ROI_LEFT, TOP_CORNER_Y_IN_ROI + ROI_TOP]
+
+    point, _ = navigation.find_obstacle_target_point(
+        HAND_BELOW_LEFT, TARGET_ABOVE_RIGHT, block_mask(), leeway=0
+    )
 
     # QUIRK: the point is in ROI coordinates, not image coordinates; the caller
     # (bracelet.navigate_hand) uses it as an image point.
-    # QUIRK: leeway is always added, so moving right the left corner (x 9)
-    # is shifted right, into the obstacle, instead of away from it.
-    assert point == [19, 39]
-    assert roi_min_y == 30  # QUIRK: ROI row, image row is 40
-
-
-def test_find_obstacle_target_point_moving_left_picks_right_corner():
-    point, roi_min_y = dnf.find_obstacle_target_point(bb(80, 90), bb(20, 10), block_mask())
-
-    # Right corner at ROI x 51, plus leeway.
-    assert point == [61, 39]
-    assert roi_min_y == 30
-
-
-def test_find_obstacle_target_point_custom_leeway():
-    point, _ = dnf.find_obstacle_target_point(bb(20, 90), bb(80, 10), block_mask(), leeway=0)
-    assert point == [9, 29]
+    assert point == [LEFT_CORNER_X_IN_ROI, TOP_CORNER_Y_IN_ROI]
+    assert point != corner_in_image
 
 
 def test_find_obstacle_target_point_roi_min_y_is_top_obstacle_row_in_roi():
-    mask = np.zeros((100, 100), np.uint8)
-    mask[13:16, 40:60] = 1
-    _, roi_min_y = dnf.find_obstacle_target_point(bb(20, 90), bb(80, 10), mask)
+    _, roi_min_y = navigation.find_obstacle_target_point(HAND_BELOW_LEFT, TARGET_ABOVE_RIGHT, block_mask())
 
-    assert roi_min_y == 3  # image row 13 minus ROI top 10; navigate_hand says "Move back!" at <= 5
+    # Distance from the ROI top; navigate_hand says "Move back!" at <= 5.
+    assert roi_min_y == BLOCK_TOP_ROW_IN_ROI
 
 
 def test_find_obstacle_target_point_no_corners_returns_target():
-    # A fully filled ROI has no Harris corners.
-    full = np.ones((100, 100), np.uint8)
-    point, roi_min_y = dnf.find_obstacle_target_point(bb(20, 90), bb(80, 10), full)
+    full_roi_without_corners = np.ones((IMAGE_SIZE, IMAGE_SIZE), np.uint8)
+    target_center = TARGET_ABOVE_RIGHT[:2]
 
-    assert point == [80, 10]
+    point, roi_min_y = navigation.find_obstacle_target_point(
+        HAND_BELOW_LEFT, TARGET_ABOVE_RIGHT, full_roi_without_corners
+    )
+
+    assert point == target_center
     assert roi_min_y == 0
 
 
 def test_find_obstacle_target_point_no_obstacle_in_roi_raises():
-    empty = np.zeros((100, 100), np.uint8)
+    no_obstacles = empty_mask()
 
     # QUIRK: np.min of an empty argwhere raises instead of returning the target.
     with pytest.raises(ValueError):
-        dnf.find_obstacle_target_point(bb(20, 90), bb(80, 10), empty)
+        navigation.find_obstacle_target_point(HAND_BELOW_LEFT, TARGET_ABOVE_RIGHT, no_obstacles)
 
 
 # --- pathfinding helpers (not called by aibox) ------------------------------
 
+TRAVERSABLE = 0.5  # depth_threshold: cells at or above it can be entered
+START = (0, 0)
+GOAL = (4, 0)
+STRAIGHT_PATH = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]
+LONGER_THAN_ANY_PATH = 100
 
-GRID = np.ones((5, 5))  # all traversable at threshold 0.5
-STRAIGHT = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]
+
+def open_grid():
+    """A 5x5 depth map where every cell is traversable."""
+    return np.ones((5, 5))
 
 
 def test_astar_straight_line_on_open_grid():
-    assert dnf.astar((0, 0), (4, 0), GRID, 0.5, 10) == STRAIGHT
+    path = navigation.astar(START, GOAL, open_grid(), TRAVERSABLE, LONGER_THAN_ANY_PATH)
+
+    assert path == STRAIGHT_PATH
 
 
 def test_astar_truncates_to_stop_condition():
-    assert dnf.astar((0, 0), (4, 0), GRID, 0.5, 2) == STRAIGHT[:2]
+    stop_condition = 2
+
+    path = navigation.astar(START, GOAL, open_grid(), TRAVERSABLE, stop_condition)
+
+    assert path == STRAIGHT_PATH[:stop_condition]
 
 
 def test_astar_goes_around_blocked_cells():
-    grid = np.ones((5, 5))
+    grid = open_grid()
     grid[0:4, 2] = 0  # wall at x=2, open only at y=4
-    path = dnf.astar((0, 0), (4, 0), grid, 0.5, 100)
+    gap_in_wall = (2, 4)
 
-    assert path[0] == (0, 0) and path[-1] == (4, 0)
-    assert all(grid[y, x] >= 0.5 for x, y in path[1:])
-    assert (2, 4) in path
+    path = navigation.astar(START, GOAL, grid, TRAVERSABLE, LONGER_THAN_ANY_PATH)
+    blocked_cells_on_path = [(x, y) for x, y in path if grid[y, x] < TRAVERSABLE]
+
+    assert path[0] == START
+    assert path[-1] == GOAL
+    assert gap_in_wall in path
+    assert blocked_cells_on_path == []
 
 
 def test_dijkstra_straight_line_truncated_to_stop_condition():
-    assert dnf.dijkstra((0, 0), (4, 0), GRID, 0.5, 3) == STRAIGHT[:3]
+    stop_condition = 3
+
+    path = navigation.dijkstra(START, GOAL, open_grid(), TRAVERSABLE, stop_condition)
+
+    assert path == STRAIGHT_PATH[:stop_condition]
 
 
 def test_fast_pathfinding_x_1_returns_only_start():
-    assert dnf.fast_pathfinding((0, 0), (4, 0), GRID, 0.5, 1) == [(0, 0)]
+    steps = 1
+
+    path = navigation.fast_pathfinding(START, GOAL, open_grid(), TRAVERSABLE, steps)
+
+    assert path == [START]
 
 
 def test_fast_pathfinding_x_2_returns_empty():
+    steps = 2
+
+    path = navigation.fast_pathfinding(START, GOAL, open_grid(), TRAVERSABLE, steps)
+
     # QUIRK: x is both the number of times the goal must be reached and the
     # path length returned; the goal is reached once, so any x >= 2 gives [].
-    assert dnf.fast_pathfinding((0, 0), (4, 0), GRID, 0.5, 2) == []
+    assert path == []
 
 
 def test_smooth_path_long_segment_returns_first_segment_only():
-    assert dnf.smooth_path([(0, 0), (10, 0), (20, 0)], 5) == [(0, 0), (10, 0)]
+    path = [(0, 0), (10, 0), (20, 0)]
+    step_size = 5
+
+    smoothed = navigation.smooth_path(path, step_size)
+
+    assert smoothed == [(0, 0), (10, 0)]
 
 
 def test_smooth_path_short_segments_returns_last_point_only():
+    path = [(0, 0), (1, 0), (2, 0)]
+    step_size = 5
+
+    smoothed = navigation.smooth_path(path, step_size)
+
     # QUIRK: when no segment is longer than step_size the start point is
     # dropped and only the last point is returned.
-    assert dnf.smooth_path([(0, 0), (1, 0), (2, 0)], 5) == [(2, 0)]
+    assert smoothed == [(2, 0)]
