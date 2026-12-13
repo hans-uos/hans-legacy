@@ -8,9 +8,6 @@ a test imports bracelet, controller or experiment. Temporary: modularization
 import sys
 from unittest.mock import MagicMock
 
-import cv2
-import pytest
-
 # Every module the aibox code imports but tests can't install.
 FAKE_MODULES = [
     "pybelt.belt_controller",
@@ -37,12 +34,3 @@ for name in FAKE_MODULES:
     for i in range(1, len(parts) + 1):  # also "yolov5", "yolov5.utils"
         sys.modules.setdefault(".".join(parts[:i]), MagicMock())
 
-
-@pytest.fixture(autouse=True)
-def cv2_gui(monkeypatch):
-    """Mock OpenCV window functions (headless OpenCV has none)."""
-    gui = MagicMock()
-    gui.waitKey.return_value = -1  # "no key pressed"
-    for name in ("imshow", "waitKey", "namedWindow", "destroyWindow", "destroyAllWindows"):
-        monkeypatch.setattr(cv2, name, getattr(gui, name))
-    return gui
