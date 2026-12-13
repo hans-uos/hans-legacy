@@ -18,6 +18,7 @@ import argparse
 import json
 import random
 import runpy
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -70,6 +71,22 @@ def targets_in_order(blocks, condition):
     return targets
 
 
+def trial_numbers_in_order(blocks, condition):
+    trial_numbers = []
+    for block in blocks:
+        if block["condition"] == condition:
+            trial_numbers.extend(number for number, _target in block["trials"])
+    return trial_numbers
+
+
+def all_blocks(plan):
+    """Every block of every task, in plan order."""
+    blocks_of_all_tasks = []
+    for _task, blocks in plan:
+        blocks_of_all_tasks.extend(blocks)
+    return blocks_of_all_tasks
+
+
 class ScriptedInput:
     """Stands in for `input`: returns the given answers in order and records each prompt."""
 
@@ -114,6 +131,7 @@ def run_master_script(monkeypatch, participant):
         "sys.argv",
         ["master.py", "-p", str(participant), "-c", "grasping", "--mock_navigate"],
     )
+    monkeypatch.setattr(sys, "path", list(sys.path))  # master.py appends to sys.path
     runpy.run_path(str(MASTER_SCRIPT), run_name="__main__")
     return FakeTaskController.last_kwargs["participant_vibration_intensities"]
 
@@ -158,9 +176,7 @@ def test_build_plan_gives_every_condition_all_trials():
 
     for _task, blocks in plan:
         for condition in ("auditory", "tactile"):
-            trial_numbers = [number for block in blocks if block["condition"] == condition
-                             for number, _target in block["trials"]]
-            assert trial_numbers == [1, 2, 3, 4, 5]
+            assert trial_numbers_in_order(blocks, condition) == [1, 2, 3, 4, 5]
 
 
 @pytest.mark.parametrize(
@@ -196,8 +212,8 @@ def test_build_plan_numbers_blocks_within_task_and_globally():
     plan = build_plan(trials=4, block_size=2, orders=all_tactile_first(),
                       shuffle=False, rng=random.Random(0))
 
-    block_numbers = [block["block"] for _task, blocks in plan for block in blocks]
-    global_numbers = [block["block_global"] for _task, blocks in plan for block in blocks]
+    block_numbers = [block["block"] for block in all_blocks(plan)]
+    global_numbers = [block["block_global"] for block in all_blocks(plan)]
 
     assert block_numbers == [1, 1, 2, 2] * 3
     assert global_numbers == list(range(1, 13))
