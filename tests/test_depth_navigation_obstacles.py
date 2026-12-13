@@ -12,6 +12,7 @@ patched to no-ops.
 import numpy as np
 import pytest
 
+from helpers.depth_maps import DEPTH_UNITS, depth_map_filled_with
 from resources import depth_navigation_functions as navigation
 
 
@@ -46,10 +47,6 @@ CLEARING_MARGIN = 10  # bbs_dilation in map_obstacles
 HAND_DEPTH = 1.0
 HAND = bounding_box(20, 80, depth=HAND_DEPTH)
 TARGET = bounding_box(80, 20)
-
-
-def depth_map_filled_with(value, height=IMAGE_SIZE, width=IMAGE_SIZE):
-    return np.full((height, width), value)
 
 
 def empty_mask():
@@ -189,13 +186,6 @@ def test_check_obstacles_horizontally_aligned_ignores_wall():
 
 
 # The way bracelet.navigate_hand chains them: map_obstacles, then the check.
-DEPTH_UNITS = pytest.mark.parametrize(
-    "metric, hand_depth, background_depth, wall_depth",
-    [
-        (True, 1.0, 2.0, 0.5),  # metres: smaller is closer
-        (False, 100.0, 50.0, 200.0),  # disparity: larger is closer
-    ],
-)
 
 
 @DEPTH_UNITS
