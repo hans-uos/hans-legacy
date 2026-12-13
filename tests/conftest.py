@@ -34,3 +34,17 @@ for name in FAKE_MODULES:
     for i in range(1, len(parts) + 1):  # also "yolov5", "yolov5.utils"
         sys.modules.setdefault(".".join(parts[:i]), MagicMock())
 
+
+def pass_through_decorator(*args, **kwargs):
+    """Stands in for yolov5's `@smart_inference_mode()`: returns the function unchanged.
+
+    A plain MagicMock would replace every decorated method (`TaskController.run`,
+    `ExperimentController.perceive`) with a MagicMock, so tests could not call them.
+    """
+    def decorate(function):
+        return function
+    return decorate
+
+
+sys.modules["yolov5.utils.torch_utils"].smart_inference_mode = pass_through_decorator
+
