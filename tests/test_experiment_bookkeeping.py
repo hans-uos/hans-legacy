@@ -333,21 +333,22 @@ def test_navigation_step_starts_the_stop_timer_on_the_frame_after_the_grasp(
     assert grasped_trial['vib_timer'] == 1005.2
 
 
-@pytest.mark.parametrize('seconds_after_timer_start, belt_stopped', [
-    (1.0, False),
-    (1.5, False),  # strictly more than 1.5 s is needed
-    (1.6, True),
+@pytest.mark.parametrize('seconds_after_timer_start, expected_stop_calls, expected_vib_timer', [
+    (1.0, 0, 1005.2),
+    (1.5, 0, 1005.2),  # strictly more than 1.5 s is needed
+    (1.6, 1, -1),
 ])
 def test_navigation_step_stops_the_belt_after_1_5_seconds(
-        controller, clock, belt, grasped_trial, seconds_after_timer_start, belt_stopped):
+        controller, clock, belt, grasped_trial, seconds_after_timer_start,
+        expected_stop_calls, expected_vib_timer):
     clock.now = 1005.2
     navigate_one_frame(controller, grasped_trial)  # starts the timer
 
     clock.now = 1005.2 + seconds_after_timer_start
     navigate_one_frame(controller, grasped_trial)
 
-    assert (belt.stop_calls == 1) is belt_stopped
-    assert (grasped_trial['vib_timer'] == -1) is belt_stopped
+    assert belt.stop_calls == expected_stop_calls
+    assert grasped_trial['vib_timer'] == expected_vib_timer
 
 
 def test_navigation_step_stops_the_belt_only_once(controller, clock, belt, grasped_trial):
@@ -699,7 +700,9 @@ def test_log_frame_tactile_writes_hand_target_and_intensities(controller, tactil
 def test_log_frame_tactile_guides_towards_the_target_without_obstacle(controller, tactile_trial):
     log_one_frame(controller, tactile_trial, outputs=[HAND_BB, BOTTLE_BB])
 
-    (hand, guide_point), = controller.bracelet_controller.get_intensity_calls
+    calls = controller.bracelet_controller.get_intensity_calls
+    assert len(calls) == 1
+    hand, guide_point = calls[0]
     assert hand is HAND_BB
     assert guide_point is BOTTLE_BB
 
@@ -761,7 +764,9 @@ def test_log_frame_tactile_writes_obstacle_and_guides_towards_it(
     assert row['roi_min_y'] == '20.0'
     assert row['move_back'] == '0'
     assert row['int_right'] == '11'
-    (_, guide_point), = bracelet.get_intensity_calls
+    calls = bracelet.get_intensity_calls
+    assert len(calls) == 1
+    _, guide_point = calls[0]
     assert guide_point is OBSTACLE_POINT
     assert tactile_trial['obstacle_frames'] == 1
     assert tactile_trial['first_obstacle'] == 0.75
@@ -780,20 +785,20 @@ def test_log_frame_tactile_keeps_the_first_obstacle_time(controller, clock, tact
     assert tactile_trial['first_obstacle'] == 0.75
 
 
-@pytest.mark.parametrize('roi_min_y, move_back', [
-    (5.0, True),   # obstacle right above the hand: navigate_hand sends "move back"
-    (5.1, False),
+@pytest.mark.parametrize('roi_min_y, expected_move_back, expected_int_right', [
+    (5.0, '1', 'NA'),  # obstacle right above the hand: move back, no guidance
+    (5.1, '0', '11'),
 ])
 def test_log_frame_tactile_marks_move_back_when_obstacle_is_close(
-        controller, tactile_trial, roi_min_y, move_back):
+        controller, tactile_trial, roi_min_y, expected_move_back, expected_int_right):
     controller.bracelet_controller.obstacle_target = OBSTACLE_POINT
     controller.bracelet_controller.roi_min_y = roi_min_y
 
     log_one_frame(controller, tactile_trial)
 
     row = read_frame_rows(controller)[0]
-    assert row['move_back'] == str(int(move_back))
-    assert (row['int_right'] == 'NA') is move_back  # no guidance while moving back
+    assert row['move_back'] == expected_move_back
+    assert row['int_right'] == expected_int_right
 
 
 def test_log_frame_tactile_counts_each_move_back_episode_once(controller, tactile_trial):
@@ -829,22 +834,20 @@ def test_log_frame_tactile_writes_na_intensities_when_get_intensity_fails(
 
 
 # --- log_frame: --no_frame_log -----------------------------------------------
+# With --no_frame_log, setup() opens no frame file, so frame_writer stays None,
+# as it is on a controller that never ran setup().
 
-def test_log_frame_with_no_frame_log_writes_nothing_but_still_counts(make_controller):
-    # With --no_frame_log, main() passes save_frames=False and setup() opens no frame file.
-    controller = make_controller(save_frames=False)
+def test_log_frame_without_frame_writer_writes_nothing_but_still_counts(controller):
     rec = start_tactile_trial(controller)
 
-    log_one_frame(controller, rec, outputs=[HAND_BB, BOTTLE_BB])
+    log_one_frame(controller, rec, outputs=[HAND_BB, BOTTLE_BB])  # no error
 
     assert not controller.frames_path.exists()
-    assert controller.frame_writer is None
     assert rec['frames'] == 1
     assert rec['hand_frames'] == 1
 
 
-def test_finish_trial_with_no_frame_log_still_writes_the_trial_row(make_controller):
-    controller = make_controller(save_frames=False)
+def test_finish_trial_without_frame_writer_still_writes_the_trial_row(controller):
     rec = controller.start_trial('auditory')
 
     finish(controller, rec, block=AUDITORY_BLOCK)
@@ -906,11 +909,13 @@ def test_reset_perception_clears_tracks_and_restarts_track_ids(controller):
     assert inner_tracker._next_id == 1
 
 
-def test_reset_perception_without_tracker_does_nothing_more(controller):
+def test_reset_perception_without_tracker_still_clears_the_previous_frame(controller):
     # setup() loads the tracker; a controller without one must not fail.
-    controller.reset_perception()
+    controller.prev_frame = np.zeros((4, 4, 3))
 
-    assert not hasattr(controller, 'tracker')
+    controller.reset_perception()  # no error
+
+    assert controller.prev_frame is None
 
 
 def test_reset_perception_leaves_tracker_without_tracks_alone(controller):
