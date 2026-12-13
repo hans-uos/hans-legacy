@@ -130,6 +130,7 @@ from midas.run import create_side_by_side           # noqa: E402
 from yolov5.utils.augmentations import letterbox    # noqa: E402
 from yolov5.utils.general import non_max_suppression, scale_boxes, xyxy2xywh, xywh2xyxy  # noqa: E402
 from yolov5.utils.plots import Annotator, colors    # noqa: E402
+from detection_normalizer import normalize_detections  # noqa: E402
 from yolov5.utils.torch_utils import smart_inference_mode  # noqa: E402
 
 
@@ -457,22 +458,13 @@ class ExperimentController(TaskController):
 
         if self.run_object_tracker:
             outputs = self.tracker.update(xywhs.cpu(), confs.cpu(), clss.cpu(), im0)
-            if running:
-                keep = list(classes_obj) + self.hand_ids
-                outputs = [o for o in outputs if o[5] in keep]
+            keep = list(classes_obj) + self.hand_ids if running else None
         else:
             outputs = preds.cpu().numpy()
-            outputs = np.insert(outputs, 4, -1, axis=1)
-            outputs[:, [5, 6]] = outputs[:, [6, 5]]
+            keep = None
 
-        outputs = [np.concatenate((xyxy2xywh(bb[:4]), bb[4:])) for bb in outputs]
-        outputs = [np.append(bb, -1) for bb in outputs]
-
-        if self.prev_frame is not None and self.prev_frame.shape == im0.shape:
-            diff = cv2.absdiff(cv2.cvtColor(im0, cv2.COLOR_BGR2GRAY),
-                               cv2.cvtColor(self.prev_frame, cv2.COLOR_BGR2GRAY))
-            if np.mean(diff) > 30:
-                outputs = []
+        outputs = normalize_detections(outputs, self.run_object_tracker, keep, im0, self.prev_frame,
+                                       check_shape=True)
 
         depth_img = None
         if self.run_depth_estimator:
