@@ -267,6 +267,13 @@ def column_index_map():
     return np.tile(column_indices, (FRAME_HEIGHT, 1))
 
 
+def row_and_column_map():
+    """Depth map whose value is `column + 10 * row`, so every pixel has its own value."""
+    row_indices = np.arange(FRAME_HEIGHT, dtype=np.float32)[:, np.newaxis]
+    column_indices = np.arange(FRAME_WIDTH, dtype=np.float32)
+    return column_indices + 10 * row_indices
+
+
 def test_metric_mode_has_one_row_per_box(estimator, tmp_path):
     label_file = write_labels(
         tmp_path,
@@ -282,21 +289,22 @@ def test_metric_mode_has_one_row_per_box(estimator, tmp_path):
 
 
 def test_metric_row_columns(estimator, tmp_path):
-    # Box over columns 2..5 (mean depth 3.5), centre pixel in column 4 (depth 4).
+    # Box over rows 1..2 and columns 2..5: mean depth 3.5 + 10 * 1.5 = 18.5.
+    # Centre pixel is row 2, column 4: depth 4 + 10 * 2 = 24.
     label_file = write_labels(tmp_path, [label(CUP_CLOSE, 0.5, 0.5, 0.5, 0.5, 3.0)])
 
-    rows = estimator.create_csv(label_file, column_index_map(), FRAME, INFERENCE_TIME, metric=True)
+    rows = estimator.create_csv(label_file, row_and_column_map(), FRAME, INFERENCE_TIME, metric=True)
 
     image_id, class_name, mean_depth, center_depth, true_depth, inference_time = rows[0]
     assert image_id == IMAGE_ID
     assert class_name == "cup_close"
-    assert mean_depth == pytest.approx(3.5)
-    assert center_depth == 4.0
+    assert mean_depth == pytest.approx(18.5)
+    assert center_depth == 24.0
     assert true_depth == 3.0
     assert inference_time == INFERENCE_TIME
 
 
-def test_box_past_the_edge_is_clipped(estimator, tmp_path):
+def test_box_past_the_right_edge_is_clipped(estimator, tmp_path):
     # Box over columns 5..8; the map ends at column 7, so only 5, 6 and 7 count.
     label_file = write_labels(tmp_path, [label(PLANT, 0.875, 0.5, 0.5, 0.5, 1.0)])
 
@@ -304,6 +312,17 @@ def test_box_past_the_edge_is_clipped(estimator, tmp_path):
 
     mean_depth = rows[0][2]
     assert mean_depth == pytest.approx(6.0)
+
+
+def test_box_past_the_left_edge_is_clipped(estimator, tmp_path):
+    # Box would start at column -1; it is clamped to start at 0, so columns 0..2 count.
+    # Without the clamp, depth[:, -1:3] would be empty and the mean NaN.
+    label_file = write_labels(tmp_path, [label(PLANT, 0.125, 0.5, 0.5, 0.5, 1.0)])
+
+    rows = estimator.create_csv(label_file, column_index_map(), FRAME, INFERENCE_TIME, metric=True)
+
+    mean_depth = rows[0][2]
+    assert mean_depth == pytest.approx(1.0)
 
 
 def test_relative_mode_has_one_summary_row(estimator, tmp_path):
