@@ -35,6 +35,7 @@ NO_KEY_PRESSED = -1  # what cv2.waitKey returns when no key was pressed
 OLD_FLOW_KEY_DELAY_MS = 1  # experiment_loop polls with cv2.waitKey(1)
 
 BOTTLE = 39
+CUP = 41
 HAND_MODEL_HAND_CLASS = 0  # class 0 of the hand model
 OBJECT_CLASS_COUNT = 80  # hand classes come after the 80 COCO classes
 HAND = HAND_MODEL_HAND_CLASS + OBJECT_CLASS_COUNT
@@ -43,8 +44,8 @@ HAND = HAND_MODEL_HAND_CLASS + OBJECT_CLASS_COUNT
 BOTTLE_DETECTION = [10.0, 10.0, 30.0, 40.0, 0.9, BOTTLE]
 HAND_DETECTION = [40.0, 20.0, 50.0, 30.0, 0.8, HAND_MODEL_HAND_CLASS]
 
-NAMES_OBJ = {BOTTLE: 'bottle'}
-MASTER_LABEL = {BOTTLE: 'bottle', HAND: 'hand'}
+NAMES_OBJ = {BOTTLE: 'bottle', CUP: 'cup'}
+MASTER_LABEL = {BOTTLE: 'bottle', CUP: 'cup', HAND: 'hand'}
 INTENSITIES = {'bottom': 50, 'top': 50, 'left': 50, 'right': 50}
 
 
@@ -162,6 +163,7 @@ class RecordingBracelet:
 
     def __init__(self):
         self.navigated_outputs = []
+        self.belts_given = []
         self.navigation_time = 'NA'
         self.freezing_time = 'NA'
         self.grasping_time = 'NA'
@@ -171,6 +173,7 @@ class RecordingBracelet:
     def navigate_hand(self, belt_controller, outputs, target_cls, hand_ids,
                       depth_img, vibration_intensities, metric):
         self.navigated_outputs.append(outputs)
+        self.belts_given.append(belt_controller)
         return False, None
 
 
@@ -232,7 +235,7 @@ def make_task_controller(tmp_path, frame_count):
         names_obj=NAMES_OBJ, master_label=MASTER_LABEL, line_thickness=2,
         view_img=True, save_crop=False, hide_labels=False, hide_conf=False,
         manual_entry=False, target_objs=['bottle'], obj_index=0, output_data=[],
-        bracelet_controller=RecordingBracelet(), belt_controller=None,
+        bracelet_controller=RecordingBracelet(), belt_controller=FakeBelt(),
         participant_vibration_intensities=INTENSITIES, metric=True,
         output_path=str(tmp_path) + '/', condition='grasping', participant=7,
     )
@@ -262,7 +265,11 @@ def old_flow_window(monkeypatch):
     """Patch the OpenCV window calls of controller.py; returns (window, keys)."""
     fake_cv2 = FakeOldFlowOpenCv()
     monkeypatch.setattr(controller, 'cv2', fake_cv2)
-    return fake_cv2.imshow, fake_cv2.waitKey
+    yield fake_cv2.imshow, fake_cv2.waitKey
+    # Every experiment_loop starts a key_listener thread that looks up
+    # controller.cv2 when it runs. Wait for it here, so a late listener is
+    # never counted by the next test's fake.
+    wait_until(lambda: fake_cv2.waitKey.listener_calls >= 1)
 
 
 def run_old_flow(task_controller, tmp_path):
@@ -287,6 +294,7 @@ def test_experiment_loop_navigates_and_shows_every_frame(tmp_path, fake_detectio
     run_old_flow(task_controller, tmp_path)
 
     assert len(task_controller.bracelet_controller.navigated_outputs) == 3
+    assert task_controller.bracelet_controller.belts_given == [task_controller.belt_controller] * 3
     assert window.window_names == ['AIBox', 'AIBox', 'AIBox']
     assert keys.loop_calls == 3
 
@@ -405,8 +413,7 @@ def test_perceive_with_tracker_updates_camera_motion_with_the_previous_frame(per
 
 def test_perceive_while_running_keeps_only_target_and_hand_tracks(perceiving_controller, monkeypatch):
     perceiving_controller.configure_task('multiple_objects')
-    cup = 41
-    cup_track = [0.0, 0.0, 5.0, 5.0, 3, cup, 0.9]
+    cup_track = [0.0, 0.0, 5.0, 5.0, 3, CUP, 0.9]
     original_update = perceiving_controller.tracker.update
 
     def update_with_an_extra_cup(*args):
@@ -484,7 +491,7 @@ def block_controller(tmp_path):
         participant_vibration_intensities=INTENSITIES, metric=True, time_limit=0,
         csv_path=tmp_path / 'trials.csv', frames_path=tmp_path / 'frames.csv',
         save_frames=False, save_video='none',
-        classes_obj=[BOTTLE], names_obj=NAMES_OBJ, master_label=MASTER_LABEL, line_thickness=2,
+        classes_obj=[BOTTLE, CUP], names_obj=NAMES_OBJ, master_label=MASTER_LABEL, line_thickness=2,
     )
     experiment_controller.camera = FakeCamera()
     experiment_controller.hand_ids = [HAND]
@@ -516,8 +523,8 @@ def test_run_block_tactile_perceives_every_frame_and_narrows_to_the_target(block
     block_controller._run_block(tactile_block())
 
     assert block_controller.perceive.calls == [
-        ([BOTTLE], False),  # ready: classes_obj, which is only the bottle here
-        ([BOTTLE], True),   # running: only the target class
+        ([BOTTLE, CUP], False),  # ready: every object class in classes_obj
+        ([BOTTLE], True),        # running: only the target class
         ([BOTTLE], True),
     ]
 
