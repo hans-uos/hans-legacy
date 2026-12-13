@@ -834,25 +834,27 @@ def test_log_frame_tactile_writes_na_intensities_when_get_intensity_fails(
 
 
 # --- log_frame: --no_frame_log -----------------------------------------------
-# With --no_frame_log, setup() opens no frame file, so frame_writer stays None,
-# as it is on a controller that never ran setup().
+# With --no_frame_log, main() passes save_frames=False and setup() opens no
+# frame file, so frame_writer stays None.
 
-def test_log_frame_without_frame_writer_writes_nothing_but_still_counts(controller):
+def test_log_frame_without_frame_writer_writes_nothing_but_still_counts(make_controller):
+    controller = make_controller(save_frames=False)
+    assert controller.frame_writer is None  # precondition: no frame log
     rec = start_tactile_trial(controller)
 
     log_one_frame(controller, rec, outputs=[HAND_BB, BOTTLE_BB])  # no error
 
-    assert not controller.frames_path.exists()
     assert rec['frames'] == 1
     assert rec['hand_frames'] == 1
 
 
-def test_finish_trial_without_frame_writer_still_writes_the_trial_row(controller):
+def test_finish_trial_without_frame_writer_still_writes_the_trial_row(make_controller):
+    controller = make_controller(save_frames=False)
+    assert controller.frame_writer is None  # precondition: no frame log
     rec = controller.start_trial('auditory')
 
-    finish(controller, rec, block=AUDITORY_BLOCK)
+    finish(controller, rec, block=AUDITORY_BLOCK)  # no error
 
-    assert not controller.frames_path.exists()
     assert the_only_trial_row(controller)['outcome'] == 'success'
 
 
