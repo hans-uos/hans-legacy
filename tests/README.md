@@ -9,7 +9,7 @@ From the repository root, with Python 3.11 and [uv](https://docs.astral.sh/uv/):
 ```bash
 uv venv --python 3.11 .venv
 uv pip install -r requirements-torch-cpu.txt
-uv pip install -r requirements-dev.txt
+uv pip install -r requirements-test.txt
 .venv/bin/pytest --cov
 ```
 

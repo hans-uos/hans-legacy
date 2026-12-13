@@ -1,6 +1,6 @@
 # Test dependencies. Install CPU-only torch first, then this file:
 #   pip install -r requirements-torch-cpu.txt
-#   pip install -r requirements-dev.txt
+#   pip install -r requirements-test.txt
 #
 # Only libraries that the tests use for real are listed here. Hardware,
 # audio and model libraries (pybelt, playsound, open3d, ultralytics and the

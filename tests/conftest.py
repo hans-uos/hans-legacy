@@ -8,7 +8,7 @@ Why stubs: those modules import hardware, audio and model libraries at module
 level. Some cannot be installed on a laptop or CI runner (the feelSpace
 ``pybelt`` package, a camera, CUDA), and the vendored model code pulls in
 large dependency trees. Libraries the tests can use for real (numpy, pandas,
-OpenCV headless, CPU-only torch) are installed from ``requirements-dev.txt``
+OpenCV headless, CPU-only torch) are installed from ``requirements-test.txt``
 and ``requirements-torch-cpu.txt`` instead.
 
 The stubs are temporary. Once the pure logic is moved into import-light

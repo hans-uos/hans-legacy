@@ -34,7 +34,7 @@ jobs:
         run: uv pip install -r requirements-torch-cpu.txt
 
       - name: Install test dependencies
-        run: uv pip install -r requirements-dev.txt
+        run: uv pip install -r requirements-test.txt
 
       - name: Run tests with coverage
         run: pytest --cov --cov-report=term-missing
