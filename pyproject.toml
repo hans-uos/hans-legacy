@@ -4,7 +4,22 @@ pythonpath = ["aibox"]
 
 [tool.coverage.run]
 source = ["aibox"]
-omit = ["aibox/*/*"]  # vendored model code and old code in subfolders
+# Vendored model code and old code in subfolders. Files that have tests are
+# left out of this list.
+omit = [
+    "aibox/midas/*",
+    "aibox/paradigm/*",
+    "aibox/results/*",
+    "aibox/strongsort/*",
+    "aibox/unidepth/*",
+    "aibox/yolov5/*",
+    "aibox/resources/demonstration.py",
+    "aibox/resources/depth_navigation_algorithm_mock.py",
+    "aibox/resources/mock_depth_navigation.py",
+    "aibox/resources/yolo11test.py",
+    "aibox/resources/old_code/*",
+    "aibox/resources/sound/*",
+]
 
 [tool.coverage.report]
 show_missing = true
