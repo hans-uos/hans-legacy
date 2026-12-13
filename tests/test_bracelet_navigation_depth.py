@@ -320,7 +320,6 @@ def test_move_back_returns_not_grasped_without_a_target(
     controller, belt, metric, hand_depth, background_depth, wall_depth
 ):
     obstacle_scene = scene_with_obstacle_from_row(MOVE_BACK_FIRST_ROW, background_depth, wall_depth)
-
     hand = hand_with_depth(hand_depth)
 
     grasped, returned_target = navigate(controller, belt, [hand, target()], obstacle_scene, metric)
@@ -332,8 +331,9 @@ def test_move_back_returns_not_grasped_without_a_target(
 def test_move_back_arms_the_search_pulse(controller, belt):
     obstacle_scene = metric_scene_with_obstacle_from_row(MOVE_BACK_FIRST_ROW)
 
-    navigate(controller, belt, [metric_hand(), target()], obstacle_scene, METRIC)
+    _, returned_target = navigate(controller, belt, [metric_hand(), target()], obstacle_scene, METRIC)
 
+    assert returned_target is None  # only move back returns None here
     assert controller.searching is True
 
 
@@ -342,8 +342,9 @@ def test_move_back_still_remembers_hand_and_target(controller, belt):
     hand = metric_hand()
     the_target = target()
 
-    navigate(controller, belt, [hand, the_target], obstacle_scene, METRIC)
+    _, returned_target = navigate(controller, belt, [hand, the_target], obstacle_scene, METRIC)
 
+    assert returned_target is None  # only move back returns None here
     assert controller.prev_hand is hand
     assert controller.prev_target is the_target
 
@@ -361,8 +362,9 @@ def test_move_back_after_a_grasp_sends_nothing(controller, belt):
     obstacle_scene = metric_scene_with_obstacle_from_row(MOVE_BACK_FIRST_ROW)
     controller.vibrate = False  # what a grasp leaves behind
 
-    navigate(controller, belt, [metric_hand(), target()], obstacle_scene, METRIC)
+    _, returned_target = navigate(controller, belt, [metric_hand(), target()], obstacle_scene, METRIC)
 
+    assert returned_target is None  # only move back returns None here
     assert belt.calls == []
 
 
