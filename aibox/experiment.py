@@ -126,11 +126,11 @@ import controller                                   # also loads model libs / pa
 from controller import TaskController               # noqa: E402
 from labels import coco_labels                      # noqa: E402
 from bracelet import connect_belt, BraceletController  # noqa: E402
+from detection_normalizer import normalize_detections  # noqa: E402
 from midas.run import create_side_by_side           # noqa: E402
 from yolov5.utils.augmentations import letterbox    # noqa: E402
 from yolov5.utils.general import non_max_suppression, scale_boxes, xyxy2xywh, xywh2xyxy  # noqa: E402
 from yolov5.utils.plots import Annotator, colors    # noqa: E402
-from detection_normalizer import normalize_detections  # noqa: E402
 from yolov5.utils.torch_utils import smart_inference_mode  # noqa: E402
 
 
@@ -456,15 +456,22 @@ class ExperimentController(TaskController):
             preds[:, :4] = scale_boxes(im.shape[2:], preds[:, :4], im0.shape).round()
             xywhs, confs, clss = xyxy2xywh(preds[:, :4]), preds[:, 4], preds[:, 5]
 
+        keep_classes = None
         if self.run_object_tracker:
             outputs = self.tracker.update(xywhs.cpu(), confs.cpu(), clss.cpu(), im0)
-            keep = list(classes_obj) + self.hand_ids if running else None
+            if running:
+                keep_classes = list(classes_obj) + self.hand_ids
         else:
             outputs = preds.cpu().numpy()
-            keep = None
 
-        outputs = normalize_detections(outputs, self.run_object_tracker, keep, im0, self.prev_frame,
-                                       check_shape=True)
+        outputs = normalize_detections(
+            outputs,
+            self.run_object_tracker,
+            keep_classes,
+            im0,
+            self.prev_frame,
+            check_shape=True,
+        )
 
         depth_img = None
         if self.run_depth_estimator:

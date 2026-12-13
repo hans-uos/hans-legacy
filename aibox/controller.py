@@ -526,19 +526,21 @@ class TaskController(AutoAssign):
                 clss = preds[:, 5]
 
             # Generate tracker outputs for navigation
+            keep_classes = None
             if self.run_object_tracker:
                 # Update previous information
                 outputs = self.tracker.update(xywhs.cpu(), confs.cpu(), clss.cpu(), im0)  # (x, y, x, y, track_id, cls, conf)
 
                 # Kill tracks of old objects right upon starting the trial
-                keep_classes = None
                 if not self.ready_for_next_trial:
                     hand_index_list = [hand + index_add for hand in self.classes_hand]
-                    keep_classes = self.classes_obj + hand_index_list
+                    # Only with tracks: the old inline filter built this list per track,
+                    # so with zero tracks it never touched classes_obj (which may be None)
+                    if len(outputs) > 0:
+                        keep_classes = self.classes_obj + hand_index_list
 
             else:  # without tracking
                 outputs = np.array(preds.cpu())  # (x, y, x, y, conf, cls)
-                keep_classes = None
 
             # Normalize to bb (x, y, w, h, track_id, cls, conf, depth); drop all on a big frame change
             outputs = normalize_detections(outputs, self.run_object_tracker, keep_classes, curr_frames, prev_frames)
