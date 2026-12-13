@@ -104,9 +104,9 @@ class FakeDepthModel:
 
 
 def normalize(depth_map, image=BLANK_IMAGE):
-    controller = TaskController()
-    controller.depth_estimator = FakeDepthModel(depth_map)
-    return controller._predict_and_normalize_depth(image)
+    task_controller = TaskController()
+    task_controller.depth_estimator = FakeDepthModel(depth_map)
+    return task_controller._predict_and_normalize_depth(image)
 
 
 def float64_map(value):
@@ -267,10 +267,6 @@ def column_index_map():
     return np.tile(column_indices, (FRAME_HEIGHT, 1))
 
 
-def constant_map(value, height=FRAME_HEIGHT, width=FRAME_WIDTH):
-    return np.full((height, width), value, dtype=np.float32)
-
-
 def test_metric_mode_has_one_row_per_box(estimator, tmp_path):
     label_file = write_labels(
         tmp_path,
@@ -370,15 +366,17 @@ def test_empty_label_file_gives_zero_error(estimator, tmp_path):
     assert rows == [[IMAGE_ID, 0, INFERENCE_TIME]]
 
 
-def test_depth_map_of_another_size_is_resized_first(estimator, tmp_path):
-    small_map = constant_map(5.0, height=2, width=3)
+def test_depth_map_of_another_size_is_resized_with_width_and_height_swapped(estimator, tmp_path):
+    two_by_three_map = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.float32)
     label_file = write_labels(tmp_path, [label(CUP_CLOSE, 0.5, 0.5, 0.5, 0.5, 3.0)])
 
-    rows = estimator.create_csv(label_file, small_map, FRAME, INFERENCE_TIME, metric=True)
+    rows = estimator.create_csv(label_file, two_by_three_map, FRAME, INFERENCE_TIME, metric=True)
 
-    mean_depth, center_depth = rows[0][2], rows[0][3]
-    assert mean_depth == pytest.approx(5.0)
-    assert center_depth == pytest.approx(5.0)
+    center_depth = rows[0][3]
+    # QUIRK: cv2.resize gets (height, width) = (4, 8) but reads it as (width, height),
+    # so the map becomes 8 rows x 4 columns instead of 4 x 8. Resized the right way,
+    # the centre depth would be 3.4375. hans-study-project#82
+    assert center_depth == pytest.approx(3.25)
 
 
 def test_unknown_class_id_raises_in_metric_mode(estimator, tmp_path):
