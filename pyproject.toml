@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["aibox"]
+pythonpath = ["aibox", "tests"]  # tests: so tests can `import helpers`
 
 [tool.coverage.run]
 source = ["aibox"]

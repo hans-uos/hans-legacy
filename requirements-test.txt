@@ -1,6 +1,7 @@
 # Test dependencies. Install requirements-test-torch-cpu.txt first.
 pytest
 pytest-cov
+syrupy  # snapshot tests: the `snapshot` fixture
 numpy==1.26.4  # same as requirements.txt; torch 2.2 needs numpy 1.x
 pandas
 opencv-python-headless  # build without GUI
