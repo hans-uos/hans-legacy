@@ -443,7 +443,7 @@ def test_decode_key_ignores_non_printable_codes(key_code):
 # --- bb_values ---------------------------------------------------------------
 
 #                xc     yc     w     h    track cls  conf     depth
-FULL_BB = [100.26, 200.74, 50.05, 30.0, 7, 39, 0.87654, 1.23456]
+FULL_BB = [100.26, 200.74, 50.06, 30.0, 7, 39, 0.87654, 1.23456]
 
 
 def test_bb_values_of_none_is_all_na():
@@ -459,13 +459,13 @@ def test_bb_values_of_none_is_all_na():
     ],
 )
 def test_bb_values_picks_box_confidence_and_depth(bb):
-    assert bb_values(bb) == [100.3, 200.7, 50.0, 30.0, 0.877, 1.235]
+    assert bb_values(bb) == [100.3, 200.7, 50.1, 30.0, 0.877, 1.235]
 
 
 def test_bb_values_without_depth_field_gives_na_depth():
     bb_without_depth = FULL_BB[:7]
 
-    assert bb_values(bb_without_depth) == [100.3, 200.7, 50.0, 30.0, 0.877, NOT_AVAILABLE]
+    assert bb_values(bb_without_depth) == [100.3, 200.7, 50.1, 30.0, 0.877, NOT_AVAILABLE]
 
 
 @pytest.mark.parametrize(
@@ -590,13 +590,13 @@ def test_master_reads_participant_calibration_file(monkeypatch, tmp_path):
 
 def test_master_missing_file_falls_back_to_50_per_motor(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    scripted_input = ScriptedInput(["maybe", "y"])
+    scripted_input = ScriptedInput(["maybe", "Y", "y"])  # only a lower-case "y" counts
     monkeypatch.setattr("builtins.input", scripted_input)
 
     intensities = run_master_script(monkeypatch, participant=7)
 
     assert intensities == BASELINE_INTENSITIES
-    assert len(scripted_input.prompts) == 2
+    assert len(scripted_input.prompts) == 3
 
 
 def test_master_answer_n_aborts_with_exit_code_zero(monkeypatch, tmp_path):
