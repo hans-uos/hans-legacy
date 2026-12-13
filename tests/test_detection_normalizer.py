@@ -170,32 +170,46 @@ def test_corners_become_center_and_size(x1, y1, x2, y2, expected_xywh):
 
 
 @pytest.mark.parametrize(
-    "brightness_change, detections_kept",
+    "brightness_change",
     [
-        (0, True),  # same frame
-        (29, True),
-        (30, True),  # the threshold itself still counts as no jump
-        (31, False),
-        (255, False),  # black to white
+        0,  # same frame
+        29,
+        30,  # the threshold itself still counts as no jump
     ],
 )
-def test_frame_difference_decides_whether_detections_are_kept(brightness_change, detections_kept):
+def test_small_frame_difference_keeps_detections(brightness_change):
     previous_frame = frame_of_brightness(0)
     current_frame = frame_of_brightness(brightness_change)
 
     bbs = normalize_raw([raw_detection(0, 0, 10, 10, conf=0.9, cls=CUP)], current_frame, previous_frame)
 
-    assert (len(bbs) == 1) == detections_kept
+    assert len(bbs) == 1
 
 
-def test_frame_difference_is_a_mean_over_all_pixels():
+@pytest.mark.parametrize(
+    "brightness_change",
+    [
+        31,
+        255,  # black to white
+    ],
+)
+def test_big_frame_difference_drops_detections(brightness_change):
     previous_frame = frame_of_brightness(0)
-    current_frame = frame_of_brightness(0)
-    current_frame[: FRAME_HEIGHT // 2] = 255  # top half white: mean difference 127.5
+    current_frame = frame_of_brightness(brightness_change)
 
     bbs = normalize_raw([raw_detection(0, 0, 10, 10, conf=0.9, cls=CUP)], current_frame, previous_frame)
 
     assert bbs == []
+
+
+def test_small_local_change_is_not_a_camera_jump():
+    previous_frame = frame_of_brightness(0)
+    current_frame = frame_of_brightness(0)
+    current_frame[0] = 255  # one white row of 20: max difference 255, mean only 12.75
+
+    bbs = normalize_raw([raw_detection(0, 0, 10, 10, conf=0.9, cls=CUP)], current_frame, previous_frame)
+
+    assert len(bbs) == 1
 
 
 def test_camera_jump_drops_tracks_too():
