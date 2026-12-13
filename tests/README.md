@@ -4,16 +4,17 @@ Tests for the `aibox/` code. They run without a GPU, camera or bracelet.
 
 ## Run locally
 
-From the repository root, with Python 3.11 and [uv](https://docs.astral.sh/uv/):
+From the repository root, in a Python 3.11 virtual environment:
 
 ```bash
-uv venv --python 3.11 .venv
-uv pip install -r requirements-test-torch-cpu.txt
-uv pip install -r requirements-test.txt
-.venv/bin/pytest --cov
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-test-torch-cpu.txt
+pip install -r requirements-test.txt
+pytest --cov
 ```
 
-`pip` works too: activate a Python 3.11 virtualenv and run `pip install -r` on the same two files.
+The torch file goes first: it installs the CPU-only build from PyTorch's own package index.
 
 ## How it works
 
