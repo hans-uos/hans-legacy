@@ -19,7 +19,7 @@ uv pip install -r requirements-test.txt
 
 - **Import root.** `aibox/` is put on `sys.path` (`pythonpath` in `pyproject.toml`), so tests import `bracelet`, `controller` and `experiment` by name, just as the scripts do.
 - **Real libraries:** numpy, pandas, OpenCV (headless build) and torch (CPU-only build, from `requirements-test-torch-cpu.txt`).
-- **Stubbed libraries:** `pybelt`, `playsound`, `open3d`, `ultralytics` and the vendored `yolov5`, `strongsort`, `unidepth` and `midas`. `tests/conftest.py` replaces them with `StubModule`s: any attribute is a `MagicMock`, except a few names that have to be real (listed in `STUB_OVERRIDES`). In a test, reach a stub with `sys.modules["pybelt.belt_controller"].BeltController`.
+- **Faked libraries:** `pybelt`, `playsound`, `open3d`, `ultralytics` and the vendored `yolov5`, `strongsort`, `unidepth` and `midas`. `tests/conftest.py` puts a `MagicMock` into `sys.modules` for every module in `FAKE_MODULES`, then restores three things that have to stay real. If the code gets a new heavy import, add it to that list. In a test, reach a fake with `sys.modules["pybelt.belt_controller"].BeltController`. The fakes are temporary until modularization (hans-uos/hans-study-project#8).
 - **No windows.** The autouse fixture `cv2_gui` replaces `cv2.imshow`, `cv2.waitKey` and the window functions with mocks in every test. Use it as a test argument to simulate key presses (`cv2_gui.waitKey.side_effect = [ord("s"), -1]`).
 - **Coverage** counts only our own modules, `aibox/*.py`, not the vendored subfolders. It is reported, not enforced.
 
