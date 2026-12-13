@@ -48,6 +48,7 @@ import unidepth_estimator
 from unidepth_estimator import UniDepthEstimator  # metric
 from midas_estimator import MidasDepthEstimator  # relative
 from midas.run import create_side_by_side
+from detection_normalizer import normalize_detections
 
 
 def _deep_merge_missing(target: dict, source: dict):
@@ -525,6 +526,7 @@ class TaskController(AutoAssign):
                 clss = preds[:, 5]
 
             # Generate tracker outputs for navigation
+            keep_classes = None
             if self.run_object_tracker:
                 # Update previous information
                 outputs = self.tracker.update(xywhs.cpu(), confs.cpu(), clss.cpu(), im0)  # (x, y, x, y, track_id, cls, conf)
@@ -532,26 +534,16 @@ class TaskController(AutoAssign):
                 # Kill tracks of old objects right upon starting the trial
                 if not self.ready_for_next_trial:
                     hand_index_list = [hand + index_add for hand in self.classes_hand]
-                    outputs = [output for output in outputs if output[5] in self.classes_obj + hand_index_list]
+                    # Only with tracks: the old inline filter built this list per track,
+                    # so with zero tracks it never touched classes_obj (which may be None)
+                    if len(outputs) > 0:
+                        keep_classes = self.classes_obj + hand_index_list
 
             else:  # without tracking
                 outputs = np.array(preds.cpu())  # (x, y, x, y, conf, cls)
-                outputs = np.insert(outputs, 4, -1, axis=1)  # insert track_id placeholder --> (x, y, x, y, track_id, conf, cls)
-                outputs[:, [5, 6]] = outputs[:, [6, 5]]  # switch cls and conf to match tracker --> (x, y, x, y, track_id, cls, conf)
 
-            # Convert xyxy to xywh
-            outputs = [np.concatenate((xyxy2xywh(bb[:4]), bb[4:])) for bb in outputs]  # (x, y, w, h, track_id, cls, conf)
-
-            # Add depth placeholder to outputs
-            outputs = [np.append(bb, -1) for bb in outputs]  # (x, y, w, h, track_id, cls, conf, depth)
-
-            # Calculate difference between current and previous frame
-            if prev_frames is not None:
-                img_gr_1, img_gr_2 = cv2.cvtColor(curr_frames, cv2.COLOR_BGR2GRAY), cv2.cvtColor(prev_frames, cv2.COLOR_BGR2GRAY)
-                diff = cv2.absdiff(img_gr_1, img_gr_2)
-                mean_diff = np.mean(diff)
-                if mean_diff > 30:  # Big change between frames
-                    outputs = []
+            # Normalize to bb (x, y, w, h, track_id, cls, conf, depth); drop all on a big frame change
+            outputs = normalize_detections(outputs, self.run_object_tracker, keep_classes, curr_frames, prev_frames)
 
             # Depth estimation
             if not self.run_depth_estimator:
