@@ -77,7 +77,10 @@ def test_odd_width_drops_last_column():
 
     boxes_with_depth = bbs_to_depth(None, gradient_x(), [box_five_wide_at_column_10])
 
-    # QUIRK: w=5 at xc=10 covers columns 8..11 (4 px, not 5) because x2 = xc + w//2; mean 9.5, not 10; hans-uos/hans-study-project#35
+    # QUIRK: w=5 at xc=10 covers columns 8..11 (4 px, not 5) because x2 = xc + w//2;
+    # mean 9.5, not 10
+
+    # hans-uos/hans-study-project#35
     assert depth_of(boxes_with_depth[0]) == pytest.approx(mean_of_range(8, 12))
 
 
@@ -146,7 +149,11 @@ def test_box_partly_outside_is_clipped_to_image():
     assert depth_of(boxes_with_depth[0]) == pytest.approx(inside_columns_mean)
 
 
-@pytest.mark.parametrize("x_center, y_center", [(200, 10), (50, 200)], ids=["past right", "past bottom"])
+@pytest.mark.parametrize(
+    "x_center, y_center",
+    [(200, 10), (50, 200)],
+    ids=["past right", "past bottom"],
+)
 def test_box_fully_past_right_or_bottom_gives_minus_one(x_center, y_center):
     box_outside_image = box(x_center, y_center, 20, 4)
 
@@ -160,7 +167,10 @@ def test_box_fully_past_left_edge_reads_wrapped_columns():
 
     boxes_with_depth = bbs_to_depth(None, gradient_x(), [box_over_columns_minus_60_to_minus_41])
 
-    # QUIRK: x2 = -40 is negative, so depth[:, 0:-40] reads columns 0..59 instead of an empty ROI (-1.0); hans-uos/hans-study-project#34
+    # QUIRK: x2 = -40 is negative, so depth[:, 0:-40] reads columns 0..59
+    # instead of an empty ROI (-1.0)
+
+    # hans-uos/hans-study-project#34
     assert depth_of(boxes_with_depth[0]) == pytest.approx(mean_of_range(0, 60))
 
 
@@ -169,7 +179,9 @@ def test_box_fully_past_top_edge_reads_wrapped_rows():
 
     boxes_with_depth = bbs_to_depth(None, gradient_y(), [box_over_rows_minus_60_to_minus_41])
 
-    # QUIRK: y2 = -40 is negative, so rows 0..9 are read instead of an empty ROI (-1.0); hans-uos/hans-study-project#34
+    # QUIRK: y2 = -40 is negative, so rows 0..9 are read instead of an empty ROI (-1.0)
+
+    # hans-uos/hans-study-project#34
     assert depth_of(boxes_with_depth[0]) == pytest.approx(mean_of_range(0, 10))
 
 
@@ -224,7 +236,13 @@ def test_recompute_frame_returns_new_map():
     new_map = constant_map(2.0)
     fake = FakeDepthEstimator(new_map)
 
-    depth_map, _ = controller_with(fake).get_depth(BLANK_IMAGE, 0, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES)
+    controller = controller_with(fake)
+    depth_map, _ = controller.get_depth(
+        BLANK_IMAGE,
+        0,
+        [box(10, 10, 4, 4)],
+        NO_PREVIOUS_BOXES,
+    )
 
     assert depth_map is new_map
 
@@ -232,7 +250,13 @@ def test_recompute_frame_returns_new_map():
 def test_recompute_frame_gives_boxes_depth_from_new_map():
     fake = FakeDepthEstimator(constant_map(2.0))
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, 0, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES)
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        0,
+        [box(10, 10, 4, 4)],
+        NO_PREVIOUS_BOXES,
+    )
 
     assert depth_of(boxes_with_depth[0]) == pytest.approx(2.0)
 
@@ -245,7 +269,14 @@ def test_map_recomputed_only_every_tenth_frame(frame, expected_calls):
     fake = FakeDepthEstimator(constant_map(1.0))
     cached_map = constant_map(0.0)
 
-    controller_with(fake).get_depth(BLANK_IMAGE, frame, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES, depthmap=cached_map)
+    controller = controller_with(fake)
+    controller.get_depth(
+        BLANK_IMAGE,
+        frame,
+        [box(10, 10, 4, 4)],
+        NO_PREVIOUS_BOXES,
+        depthmap=cached_map,
+    )
 
     assert fake.calls == expected_calls
 
@@ -253,7 +284,14 @@ def test_map_recomputed_only_every_tenth_frame(frame, expected_calls):
 def test_map_recomputed_when_no_cached_map():
     fake = FakeDepthEstimator(constant_map(1.0))
 
-    controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES, depthmap=None)
+    controller = controller_with(fake)
+    controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [box(10, 10, 4, 4)],
+        NO_PREVIOUS_BOXES,
+        depthmap=None,
+    )
 
     assert fake.calls == 1
 
@@ -266,7 +304,15 @@ def test_frame_factor_sets_recompute_period(frame_factor, frame, expected_calls)
     fake = FakeDepthEstimator(constant_map(1.0))
     cached_map = constant_map(0.0)
 
-    controller_with(fake).get_depth(BLANK_IMAGE, frame, [], NO_PREVIOUS_BOXES, depthmap=cached_map, frame_factor=frame_factor)
+    controller = controller_with(fake)
+    controller.get_depth(
+        BLANK_IMAGE,
+        frame,
+        [],
+        NO_PREVIOUS_BOXES,
+        depthmap=cached_map,
+        frame_factor=frame_factor,
+    )
 
     assert fake.calls == expected_calls
 
@@ -275,7 +321,14 @@ def test_between_recomputes_cached_map_is_returned():
     fake = FakeDepthEstimator()
     cached_map = constant_map(1.0)
 
-    depth_map, _ = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box(10, 10, 4, 4)], NO_PREVIOUS_BOXES, depthmap=cached_map)
+    controller = controller_with(fake)
+    depth_map, _ = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [box(10, 10, 4, 4)],
+        NO_PREVIOUS_BOXES,
+        depthmap=cached_map,
+    )
 
     assert depth_map is cached_map
     assert fake.calls == 0
@@ -289,9 +342,17 @@ def test_between_recomputes_depth_copied_by_track_id():
     ])
     moved_track_8 = box(80, 40, 4, 4, track_id=8)
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [moved_track_8], previous_boxes, depthmap=constant_map(1.0))
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [moved_track_8],
+        previous_boxes,
+        depthmap=constant_map(1.0),
+    )
 
-    assert depth_of(boxes_with_depth[0]) == pytest.approx(9.0)  # from track 8, not from the cached map
+    depth_of_track_8 = 9.0  # not the cached map's 1.0
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(depth_of_track_8)
     assert fake.calls == 0
 
 
@@ -303,7 +364,14 @@ def test_between_recomputes_untracked_box_copies_by_class():
     ])
     untracked_class_41 = box(80, 40, 4, 4, cls=41)
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [untracked_class_41], previous_boxes, depthmap=constant_map(1.0))
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [untracked_class_41],
+        previous_boxes,
+        depthmap=constant_map(1.0),
+    )
 
     assert depth_of(boxes_with_depth[0]) == pytest.approx(9.0)
     assert fake.calls == 0
@@ -317,10 +385,19 @@ def test_untracked_boxes_of_same_class_all_copy_first_match():
     ])
     same_two_boxes_untracked = [box(10, 10, 4, 4, cls=39), box(60, 30, 4, 4, cls=39)]
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, same_two_boxes_untracked, previous_boxes, depthmap=constant_map(1.0))
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        same_two_boxes_untracked,
+        previous_boxes,
+        depthmap=constant_map(1.0),
+    )
 
     depths = [depth_of(b) for b in boxes_with_depth]
-    # QUIRK: class match takes the first previous box of that class, so both boxes get 5.0 (second should be 9.0); hans-uos/hans-study-project#36
+    # QUIRK: class match takes the first previous box of that class,
+    # so both boxes get 5.0 (second should be 9.0)
+    # hans-uos/hans-study-project#36
     assert depths == [5.0, 5.0]
     assert fake.calls == 0
 
@@ -331,9 +408,17 @@ def test_tracked_box_without_id_match_does_not_fall_back_to_class():
     new_track_same_class = box(10, 10, 4, 4, track_id=99, cls=39)
     cached_map = constant_map(1.0)
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [new_track_same_class], previous_boxes, depthmap=cached_map)
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [new_track_same_class],
+        previous_boxes,
+        depthmap=cached_map,
+    )
 
-    assert depth_of(boxes_with_depth[0]) == pytest.approx(1.0)  # from the cached map, not the class-39 box
+    depth_from_cached_map = 1.0  # not the class-39 box's 5.0
+    assert depth_of(boxes_with_depth[0]) == pytest.approx(depth_from_cached_map)
     assert fake.calls == 0
 
 
@@ -342,7 +427,14 @@ def test_unmatched_box_gets_depth_from_cached_map():
     previous_boxes = np.array([box(10, 10, 4, 4, cls=39, depth=5.0)])
     box_of_new_class = box(60, 30, 4, 4, cls=41)
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box_of_new_class], previous_boxes, depthmap=constant_map(2.5))
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [box_of_new_class],
+        previous_boxes,
+        depthmap=constant_map(2.5),
+    )
 
     assert depth_of(boxes_with_depth[0]) == pytest.approx(2.5)
     assert fake.calls == 0
@@ -353,7 +445,14 @@ def test_previous_box_without_depth_falls_back_to_cached_map():
     previous_boxes = np.array([box(10, 10, 4, 4, track_id=7, depth=NOT_SET)])
     same_track = box(10, 10, 4, 4, track_id=7)
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [same_track], previous_boxes, depthmap=constant_map(2.5))
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [same_track],
+        previous_boxes,
+        depthmap=constant_map(2.5),
+    )
 
     assert depth_of(boxes_with_depth[0]) == pytest.approx(2.5)
     assert fake.calls == 0
@@ -364,17 +463,35 @@ def test_copying_depth_mutates_caller_boxes():
     previous_boxes = np.array([box(10, 10, 4, 4, track_id=7, depth=5.0)])
     caller_boxes = [box(10, 10, 4, 4, track_id=7)]
 
-    controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, caller_boxes, previous_boxes, depthmap=constant_map(1.0))
+    controller = controller_with(fake)
+    controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        caller_boxes,
+        previous_boxes,
+        depthmap=constant_map(1.0),
+    )
 
     assert depth_of(caller_boxes[0]) == 5.0
     assert fake.calls == 0
 
 
-@pytest.mark.parametrize("no_previous_boxes", [np.empty((0, 8)), np.array([])], ids=["shape (0, 8)", "shape (0,)"])
+@pytest.mark.parametrize(
+    "no_previous_boxes",
+    [np.empty((0, 8)), np.array([])],
+    ids=["shape (0, 8)", "shape (0,)"],
+)
 def test_empty_previous_boxes_uses_cached_map(no_previous_boxes):
     fake = FakeDepthEstimator()
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [box(10, 10, 4, 4)], no_previous_boxes, depthmap=constant_map(3.0))
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [box(10, 10, 4, 4)],
+        no_previous_boxes,
+        depthmap=constant_map(3.0),
+    )
 
     assert depth_of(boxes_with_depth[0]) == pytest.approx(3.0)
     assert fake.calls == 0
@@ -384,7 +501,14 @@ def test_get_depth_with_no_boxes_gives_empty_list():
     fake = FakeDepthEstimator()
     previous_boxes = np.array([box(10, 10, 4, 4, track_id=7, depth=5.0)])
 
-    _, boxes_with_depth = controller_with(fake).get_depth(BLANK_IMAGE, FRAME_BETWEEN_RECOMPUTES, [], previous_boxes, depthmap=constant_map(1.0))
+    controller = controller_with(fake)
+    _, boxes_with_depth = controller.get_depth(
+        BLANK_IMAGE,
+        FRAME_BETWEEN_RECOMPUTES,
+        [],
+        previous_boxes,
+        depthmap=constant_map(1.0),
+    )
 
     assert boxes_with_depth == []
     assert fake.calls == 0
