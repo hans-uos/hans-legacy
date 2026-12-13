@@ -1,5 +1,5 @@
 # Test dependencies. Install CPU-only torch first, then this file:
-#   pip install -r requirements-torch-cpu.txt
+#   pip install -r requirements-test-torch-cpu.txt
 #   pip install -r requirements-test.txt
 #
 # Only libraries that the tests use for real are listed here. Hardware,

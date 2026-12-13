@@ -31,7 +31,7 @@ jobs:
           prune-cache: false
 
       - name: Install CPU-only torch
-        run: uv pip install -r requirements-torch-cpu.txt
+        run: uv pip install -r requirements-test-torch-cpu.txt
 
       - name: Install test dependencies
         run: uv pip install -r requirements-test.txt

@@ -9,7 +9,7 @@ level. Some cannot be installed on a laptop or CI runner (the feelSpace
 ``pybelt`` package, a camera, CUDA), and the vendored model code pulls in
 large dependency trees. Libraries the tests can use for real (numpy, pandas,
 OpenCV headless, CPU-only torch) are installed from ``requirements-test.txt``
-and ``requirements-torch-cpu.txt`` instead.
+and ``requirements-test-torch-cpu.txt`` instead.
 
 The stubs are temporary. Once the pure logic is moved into import-light
 modules, most of this file can go.
